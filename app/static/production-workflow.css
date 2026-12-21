@@ -1,0 +1,51 @@
+/* Scoped workflow additions: existing energy/operator layouts are unchanged. */
+#production-workflow { min-width: 0; }
+#production-workflow .workflow-notice { padding: 14px 16px; background: #e8f2fb; color: #173b60; border: 1px solid #b8d3eb; border-radius: 10px; }
+#production-workflow .workflow-tabs { margin: 18px 0; }
+#production-workflow .workflow-notice { flex: 1; margin: 0; }
+#production-workflow .workflow-history-note { margin-bottom: 12px; background: var(--mint); color: var(--teal-dark); border-color: #cddfd7; }
+#production-workflow .workflow-kind-choices { display: grid; gap: 12px; margin-top: 20px; }
+#production-workflow h2 { font-size: 21px; }
+#production-workflow .list-toolbar { flex-wrap: wrap; }
+#production-workflow .list-toolbar h2 { margin-right: auto; }
+#production-workflow fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+#production-workflow .workflow-recap { padding: 16px; background: var(--canvas); border: 1px solid #d4dfdc; border-radius: 10px; }
+#production-workflow .workflow-day th { background: var(--canvas); }
+#production-workflow .workflow-day small { display: block; font-weight: normal; margin-top: 8px; }
+#production-workflow .workflow-tabs { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); }
+#production-workflow .workflow-tabs .section-button { white-space: normal; }
+#production-workflow #wf-recap-summary:not([hidden]) ~ .table-scroll table { min-width: 1050px; }
+#production-workflow button { min-height: 44px; touch-action: manipulation; }
+#production-workflow input, #production-workflow select { font-size: 16px; max-width: 100%; }
+#production-workflow #wf-article-code { background: var(--canvas); }
+#production-workflow #wf-article-code::placeholder { color: var(--muted); opacity: 1; }
+#production-workflow .panel { margin: 16px 0; }
+#production-workflow td, #production-workflow th { overflow-wrap: anywhere; }
+#production-workflow td .button { white-space:nowrap; }
+#production-workflow #wf-documents td:nth-child(4) { white-space:nowrap; }
+#production-workflow [hidden] { display: none !important; }
+#production-workflow .table-scroll { max-height: 65vh; }
+#production-workflow .list-dialog { width: min(840px, calc(100vw - 24px)); }
+#wf-opening-history article { border-top: 1px solid #d4dfdc; padding: 12px 0; }
+#wf-opening-feedback { overflow-wrap: anywhere; }
+#wf-opening-save { margin-top: 16px; }
+#wf-audit article { border-top: 1px solid #d4dfdc; padding: 12px 0; }
+#wf-audit summary { display:flex; align-items:center; min-height:44px; padding:10px 0; cursor:pointer; color:var(--teal-dark); font-weight:600; }
+#wf-audit summary:focus-visible { outline:3px solid #3b9d8d; outline-offset:2px; border-radius:4px; }
+#wf-detail-feedback, #wf-list-feedback, #wf-article-feedback { overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  #production-workflow .form-row { grid-template-columns: 1fr; }
+  #production-workflow .workflow-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #production-workflow .workflow-tabs .section-button { white-space: nowrap; }
+  #production-workflow .production-actions { flex-wrap: wrap; }
+  #production-workflow :is(input,select,button,summary,.list-pagination,.table-scroll,.admin-list-scroll,.production-actions) { scroll-margin-bottom:calc(var(--mobile-nav-space) + 20px); }
+  #production-workflow .list-dialog { scroll-padding-bottom:24px; }
+}
+
+@media (max-width: 480px) {
+  #production-workflow > .list-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  #production-workflow .workflow-notice { line-height: 1.55; }
+  #production-workflow [data-wf-panel="documents"] > .list-toolbar:first-child { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  #production-workflow [data-wf-panel="documents"] > .list-toolbar:first-child h2 { grid-column: 1 / -1; }
+  #production-workflow [data-wf-panel="documents"] > .list-toolbar:has(#wf-applied) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+}

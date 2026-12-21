@@ -1,0 +1,37 @@
+services:
+  shelly:
+    build: .
+    image: suryakita-shelly:local
+    container_name: suryakita-shelly
+    restart: unless-stopped
+    # PID 1 init (docker-init/tini) reaps orphaned healthcheck processes; without it
+    # zombies accumulate until pids_limit is exhausted (incident 2026-12-08).
+    init: true
+    network_mode: host
+    # Host networking lets the service trust ONLY the loopback nginx proxy.
+    command: ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8092", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1", "--no-access-log"]
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      TMPDIR: /data/tmp
+      # One glibc arena per worker thread retained ~281 MB of the 384 MB limit
+      # (measured 2026-12-15); two arenas should limit it.
+      MALLOC_ARENA_MAX: "2"
+      COOKIE_SECURE: "true"
+      PUBLIC_ORIGIN: https://suryakita.biz.id
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 384m
+    cpus: 0.75
+    pids_limit: 80
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"

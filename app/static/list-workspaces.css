@@ -1,0 +1,66 @@
+/* List-first workspaces; preserve existing palette and comfortable touch targets. */
+.list-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin:12px 0; }
+.list-filters { margin:14px 0; }
+.list-filters > summary, #settings-telegram-connection > summary, #production-receiver-panel > summary { padding:14px 18px; min-height:48px; cursor:pointer; font-weight:600; color:var(--teal-dark); }
+.list-filters > .form-panel { padding-top:0; }
+.list-pagination { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin:14px 0; font-size:13px; color:#52645c; }
+.list-pagination > div { display:flex; align-items:center; gap:8px; }
+.list-pagination label { margin:0; font-size:12px; }
+.list-pagination select { width:auto; min-height:44px; }
+.list-pagination .button { min-width:44px; min-height:44px; }
+.list-table-scroll { max-height:65vh; overflow:auto; scroll-padding:12px; }
+.horizontal-scroll-cue { margin:8px 0 6px; color:#52645c; font-size:12px; font-weight:600; line-height:1.5; }
+.horizontal-scroll-region.is-scrollable { box-shadow:inset 16px 0 14px -16px #17352b55,inset -16px 0 14px -16px #17352b55; transition:box-shadow .15s ease; }
+.horizontal-scroll-region.is-scrollable.scroll-start:not(.scroll-end) { box-shadow:inset -16px 0 14px -16px #17352b66; }
+.horizontal-scroll-region.is-scrollable.scroll-end:not(.scroll-start) { box-shadow:inset 16px 0 14px -16px #17352b66; }
+.list-table-scroll:focus-visible, .list-filters > summary:focus-visible, .list-dialog summary:focus-visible, #production-receiver-panel > summary:focus-visible, #settings-telegram-connection > summary:focus-visible { outline:3px solid #3b9d8d; outline-offset:-3px; }
+.list-table { min-width:680px; white-space:normal; }
+.list-scroll-hint { margin:0 0 8px; }
+.list-table th, .list-table td { padding:10px 14px; font-size:13px; vertical-align:top; line-height:1.6; overflow-wrap:anywhere; }
+.list-table thead th { position:sticky; top:0; z-index:1; color:#52645c; }
+.list-table tbody th { font-weight:500; color:var(--ink); min-width:155px; max-width:220px; background:white; }
+.list-table td { max-width:300px; }
+.list-table small { display:block; font-size:12px; color:#5d6e66; }
+.list-table .badge { font-size:12px; }
+.list-table .button, .list-dialog .button { min-height:44px; }
+#alert-list { padding:0; }
+.list-dialog { width:min(780px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); overflow:auto; padding:24px; border:1px solid var(--line); border-radius:14px; color:var(--ink); }
+.list-dialog::backdrop { background:#102e3077; }
+.list-dialog .list-toolbar { position:sticky; top:-24px; z-index:2; background:white; padding:10px 0; margin-top:0; }
+.list-dialog p { margin:10px 0; overflow-wrap:anywhere; }
+.list-dialog h3 { margin-top:20px; }
+#production-detail-versions > article { border-top:1px solid var(--line); padding:12px 0; font-size:13px; }
+#production-detail-content dl { display:grid; grid-template-columns:auto 1fr; gap:8px 16px; }
+#production-detail-content dd { margin:0; overflow-wrap:anywhere; }
+#production-detail-content ul { padding-left:20px; }
+#production-shift-list { white-space:normal; }
+#production-settings .production-settings-grid > article { border:0; }
+#production-receiver-panel { border-top:1px solid var(--line); }
+#settings-telegram { margin-top:20px; }
+#owners-panel { margin-top:0; }
+#owners-panel #owners-status { padding:8px 10px; margin-top:8px; }
+#owners-panel #owners-refresh { margin-top:8px; }
+#owners-panel .admin-editor { margin-top:10px; }
+#page-history .history-table { margin-top:0; }
+#page-history .list-filters > article { border:0; }
+#page-production .production-identity details { max-width:200px; }
+#page-production td details > summary { cursor:pointer; min-height:44px; padding:8px 0; }
+#page-production .production-item-cell { margin-top:4px; }
+@media(max-width:767px) {
+  .list-dialog { padding:16px; }
+  .list-dialog .list-toolbar { top:-16px; }
+  #production-workflow .list-pagination { display:grid; grid-template-columns:minmax(0,1fr); align-items:center; }
+  #production-workflow .list-pagination > [data-count] { min-width:0; line-height:1.55; }
+  #production-workflow .list-pagination > div { width:auto; justify-content:flex-end; }
+  .list-pagination > div { width:100%; justify-content:flex-end; }
+  .list-table-scroll { max-height:60vh; }
+  .list-table th, .list-table td { padding:10px 12px; }
+  #page-history .daily-energy-summary .metrics-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #page-history .metric-card { min-height:0; padding:12px; }
+  #page-history .metric-bottom { font-size:11px; }
+  #page-history .metric-value { font-size:24px; }
+  #page-history .metric-value.cost { font-size:20px; }
+}
+@media(max-width:359px) {
+  #production-workflow .list-pagination > div { justify-content:space-between; }
+}

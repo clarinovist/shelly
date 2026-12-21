@@ -1,0 +1,60 @@
+import puppeteer from '/Users/nugroho/.pi/agent/skills/browser-tools/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+import fs from 'node:fs';
+const base = process.env.TEST_URL || 'http://localhost:8092';
+const env = Object.fromEntries(fs.readFileSync(new URL('../.env', import.meta.url), 'utf8').trim().split('\n').map(l => { const i = l.indexOf('='); return [l.slice(0,i),l.slice(i+1)]; }));
+const browser = await puppeteer.connect({browserURL:'http://localhost:9223'});
+const page = await browser.newPage();
+const errors = [];
+page.on('pageerror', e => errors.push(e.message));
+page.on('console', m => { if(m.type()==='error' && !m.text().includes('401')) errors.push(m.text()); });
+await page.setViewport({width:1440,height:1050,deviceScaleFactor:1});
+await page.goto(base+'/shelly/',{waitUntil:'networkidle0'});
+await page.waitForSelector('#login-form');
+await page.type('#username','admin'); await page.type('#password',env.ADMIN_PASSWORD);
+await page.click('#login-form button');
+await page.waitForSelector('#app-screen:not([hidden])');
+await page.waitForFunction(()=>document.getElementById('power-value').textContent!=='—',{timeout:45000});
+await new Promise(r=>setTimeout(r,1500));
+const desktop = await page.evaluate(()=>({title:document.title,power:document.getElementById('power-value').textContent,status:document.getElementById('live-status').textContent,overflow:document.documentElement.scrollWidth>innerWidth,chart:!!Chart.getChart(document.getElementById('power-chart')),error:document.getElementById('global-error').hidden?null:document.getElementById('global-error').textContent}));
+await page.screenshot({path:new URL('../private/dashboard-desktop.png',import.meta.url).pathname,fullPage:true});
+await page.click('#toggle-data');
+if(await page.$eval('#chart-data',e=>e.hidden)) throw Error('Chart data table did not open');
+await page.click('#pause');
+if(await page.$eval('#pause',e=>e.getAttribute('aria-pressed'))!=='true') throw Error('Pause failed');
+await page.click('#pause');
+await page.click('[data-page="history"]');
+await page.waitForFunction(()=>document.querySelector('#history-table').children.length>0);
+const history = await page.$eval('#history-table',e=>e.textContent);
+const exportResult = await page.evaluate(async()=>{const r=await fetch(document.getElementById('export-csv').href);return {status:r.status,type:r.headers.get('content-type'),header:(await r.text()).split('\n')[0]};});
+await page.click('[data-page="alerts"]');
+await page.waitForFunction(()=>document.getElementById('alert-list').textContent.length>0);
+await page.click('[data-page="settings"]');
+await page.waitForFunction(()=>document.getElementById('site_name').value.length>0);
+const config = await page.evaluate(()=>({tariff:document.getElementById('tariff').value,telegram:document.getElementById('telegram_enabled').checked,token:document.getElementById('telegram_token').value}));
+// Exercise writes only on the local test instance, never production settings.
+if (base.startsWith('http://localhost:')) {
+  await page.click('#settings-form button[type=submit]');
+  await page.waitForFunction(()=>document.getElementById('settings-feedback').textContent.includes('berhasil'));
+}
+await page.click('[data-page="overview"]');
+await page.setViewport({width:390,height:844,deviceScaleFactor:1});
+await new Promise(r=>setTimeout(r,600));
+const mobile = await page.evaluate(()=>({overflow:document.documentElement.scrollWidth>innerWidth,nav:Array.from(document.querySelectorAll('.nav-item')).map(e=>({label:e.textContent.trim(),width:e.getBoundingClientRect().width}))}));
+await page.screenshot({path:new URL('../private/dashboard-mobile.png',import.meta.url).pathname,fullPage:true});
+await page.click('#logout');
+await page.waitForSelector('#login-screen:not([hidden])');
+await page.type('#username','viewer'); await page.type('#password',env.VIEWER_PASSWORD);
+await page.click('#login-form button');await page.waitForSelector('#app-screen:not([hidden])');
+await page.click('[data-page="settings"]');
+const viewer=await page.evaluate(async()=>({formHidden:document.getElementById('settings-form').hidden,settingsStatus:(await fetch('/shelly/api/settings')).status}));
+await page.click('[data-page="overview"]');
+const viewports = [];
+for (const width of [375, 768, 1024, 1440]) {
+  await page.setViewport({width,height:900,deviceScaleFactor:1});
+  await new Promise(r=>setTimeout(r,150));
+  viewports.push(await page.evaluate(()=>({width:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth})));
+}
+await page.click('#logout');
+console.log(JSON.stringify({base,desktop,history,exportResult,config,mobile,viewer,viewports,errors},null,2));
+await browser.disconnect();
+if(errors.some(e=>!e.includes('403'))||desktop.overflow||mobile.overflow||!viewer.formHidden||viewer.settingsStatus!==403||viewports.some(v=>v.overflow)) process.exitCode=1;

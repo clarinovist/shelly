@@ -1,0 +1,5 @@
+# Pasang sebagai /etc/cron.d/shelly-backup-r2 (root, 0644). Zona waktu sistem: WIB.
+# Aplikasi membuat backup lokal sesaat setelah tengah malam.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+15 1 * * * root /opt/shelly/scripts/backup-r2.sh >> /var/log/shelly-backup-r2.log 2>&1

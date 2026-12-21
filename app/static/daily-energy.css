@@ -1,0 +1,34 @@
+/* Daily summaries reuse dashboard tokens and remain separate from shift metrics. */
+.daily-energy-summary { margin: 0 0 24px; min-width: 0; }
+.daily-energy-summary > .form-help { margin: 0 0 18px; }
+.daily-energy-summary > .metrics-grid { margin-bottom: 12px; }
+.daily-energy-summary > h2 { margin-bottom: 8px; }
+.daily-overview-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.daily-energy-summary .metric-value { flex-wrap: wrap; }
+.daily-energy-summary .metric-value > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.daily-energy-summary .metric-value small { color: var(--muted); }
+.daily-energy-summary .metric-bottom { display: block; }
+.daily-energy-summary .section-actions > div { min-width: 0; }
+.daily-energy-summary .section-actions p { margin-top: 6px; }
+#daily-history-link { min-height: 44px; white-space: normal; }
+/* UX Plan B3: one visible average sentence; the full method sits in a closed disclosure and stays in the DOM. */
+.average-note-details { margin-top: 6px; font-size: 13px; color: var(--muted); }
+.daily-quality { display: block; white-space: normal; min-width: 160px; max-width: 280px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.average-note-details > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--teal-dark); font-weight: 600; }
+.average-note-details > p { margin: 4px 0 0; }
+.daily-quality-note { cursor: help; color: var(--muted); }
+.daily-reason { font-size: 12px; color: var(--muted); }
+#monthly-recap > #monthly-note { margin: 0 24px 16px; }
+#history-table td { padding-top: 12px; padding-bottom: 12px; }
+.daily-hours { font-size: 12px; color: var(--muted); }
+@media (max-width: 1000px) {
+  .daily-overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .daily-overview-grid > :first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 480px) {
+  .daily-energy-summary .metrics-grid { grid-template-columns: minmax(0, 1fr); }
+  .daily-energy-summary .metric-card { min-height: 0; }
+}
+.badge.good { background: #d9ebde; color: #286b43; }
+.settings-subheading { margin: 24px 0 0; font-size: 14px; font-weight: 650; }
+#history-efficiency-note { white-space: normal; }

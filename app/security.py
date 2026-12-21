@@ -1,0 +1,161 @@
+import base64
+import hashlib
+import hmac
+import os
+import secrets
+import time
+import threading
+from collections import defaultdict, deque
+
+from cryptography.fernet import Fernet
+from fastapi import HTTPException, Request
+
+from . import db
+
+COOKIE = 'shelly_session'
+KIOSK_COOKIE = 'shelly_kiosk'
+GUDANG_COOKIE = 'shelly_gudang'
+BASE = '/shelly'
+SECURE_COOKIE = os.environ.get('COOKIE_SECURE', 'true').lower() == 'true'
+PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN', 'https://suryakita.biz.id').rstrip('/')
+ATTEMPTS = defaultdict(deque)
+ATTEMPTS_LOCK = threading.Lock()
+DASHBOARD_ROLES = frozenset(('admin', 'viewer', 'inventory'))
+MONITORING_ROLES = frozenset(('admin', 'viewer'))
+OPERATIONS_WRITE_ROLES = frozenset(('admin', 'inventory'))
+KIOSK_ROLES = frozenset(('kiosk',))
+KIOSK_USERNAME = 'operator-produksi'
+INVENTORY_USERNAME = 'inventory-control'
+GUDANG_ROLES = frozenset(('gudang',))
+GUDANG_USERNAME = 'admin-gudang'
+DASHBOARD_DENIED = {
+    'kiosk': 'Akun ini hanya dapat digunakan di Ruang Produksi.',
+    'gudang': 'Akun ini hanya dapat digunakan di Aplikasi Gudang.',
+}
+
+
+def hash_password(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
+    return base64.b64encode(salt + digest).decode()
+
+
+DUMMY_PASSWORD_HASH = hash_password('invalid-user-placeholder')
+
+
+def verify_password(password, stored):
+    try:
+        data = base64.b64decode(stored)
+        digest = hashlib.scrypt(password.encode(), salt=data[:16], n=16384, r=8, p=1)
+        return hmac.compare_digest(data[16:], digest)
+    except (ValueError, TypeError):
+        return False
+
+
+def bootstrap_users():
+    accounts = [('admin', 'admin', 'ADMIN_PASSWORD'), ('viewer', 'viewer', 'VIEWER_PASSWORD')]
+    if os.environ.get('KIOSK_OPERATOR_PASSWORD'):
+        accounts.append((KIOSK_USERNAME, 'kiosk', 'KIOSK_OPERATOR_PASSWORD'))
+    if os.environ.get('INVENTORY_CONTROL_PASSWORD'):
+        accounts.append((INVENTORY_USERNAME, 'inventory', 'INVENTORY_CONTROL_PASSWORD'))
+    if os.environ.get('GUDANG_ADMIN_PASSWORD'):
+        accounts.append((GUDANG_USERNAME, 'gudang', 'GUDANG_ADMIN_PASSWORD'))
+    with db.connect() as c:
+        for username, role, env in accounts:
+            if c.execute('SELECT 1 FROM users WHERE username=?', (username,)).fetchone():
+                continue
+            password = os.environ.get(env, '')
+            if len(password) < 14:
+                raise RuntimeError(f'{env} must be set to at least 14 characters for initial setup')
+            c.execute('INSERT INTO users VALUES (?,?,?)', (username, hash_password(password), role))
+
+
+def cipher():
+    key = os.environ.get('ENCRYPTION_KEY', '')
+    if not key:
+        raise RuntimeError('ENCRYPTION_KEY is required')
+    return Fernet(key.encode())
+
+
+def token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def check_origin(request):
+    if request.headers.get('origin') != PUBLIC_ORIGIN:
+        raise HTTPException(403, 'Origin permintaan tidak diizinkan.')
+
+
+def authenticated_session(request, cookie, message='Silakan masuk kembali.'):
+    token = request.cookies.get(cookie, '')
+    with db.connect() as c:
+        row = c.execute('''SELECT s.*,u.role FROM sessions s JOIN users u USING(username)
+                           WHERE token_hash=? AND expires>?''', (token_hash(token), time.time())).fetchone()
+    if not row:
+        raise HTTPException(401, message)
+    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        check_origin(request)
+        if not hmac.compare_digest(request.headers.get('x-csrf-token', ''), row['csrf']):
+            raise HTTPException(403, 'Token keamanan tidak valid. Muat ulang halaman.')
+    return dict(row)
+
+
+def session(request: Request):
+    user = authenticated_session(request, COOKIE)
+    if user['role'] not in DASHBOARD_ROLES:
+        raise HTTPException(403, DASHBOARD_DENIED.get(user['role'], 'Akun ini tidak memiliki akses ke dashboard.'))
+    return user
+
+
+def monitoring(request: Request):
+    user = session(request)
+    if user['role'] not in MONITORING_ROLES:
+        raise HTTPException(403, 'Akun Inventory Control hanya dapat mengakses Produksi dan Persediaan.')
+    return user
+
+
+def operations_writer(request: Request):
+    user = session(request)
+    if user['role'] not in OPERATIONS_WRITE_ROLES:
+        raise HTTPException(403, 'Akun ini hanya dapat melihat data.')
+    return user
+
+
+def admin(request: Request):
+    user = session(request)
+    if user['role'] != 'admin':
+        raise HTTPException(403, 'Hanya admin yang dapat mengubah pengaturan.')
+    return user
+
+
+def kiosk_session(request: Request):
+    user = authenticated_session(request, KIOSK_COOKIE, 'Kiosk terkunci. Silakan masuk kembali.')
+    if user['role'] not in KIOSK_ROLES:
+        raise HTTPException(403, 'Kiosk hanya tersedia untuk akun Ruang Produksi.')
+    return user
+
+
+def gudang_session(request: Request):
+    user = authenticated_session(request, GUDANG_COOKIE, 'Aplikasi Gudang terkunci. Silakan masuk kembali.')
+    if user['role'] not in GUDANG_ROLES:
+        raise HTTPException(403, 'Aplikasi Gudang hanya tersedia untuk akun admin gudang.')
+    return user
+
+
+def throttle(request, *, record=False):
+    """Reject excessive attempts; only failures are recorded, so valid logins never consume quota."""
+    now = time.time()
+    # Peer headers are accepted only from the loopback nginx proxy by uvicorn.
+    ip = request.client.host if request.client else 'unknown'
+    # FastAPI sync handlers run concurrently in a thread pool.
+    with ATTEMPTS_LOCK:
+        for key in list(ATTEMPTS):
+            while ATTEMPTS[key] and ATTEMPTS[key][0] < now - 900:
+                ATTEMPTS[key].popleft()
+            if not ATTEMPTS[key]:
+                del ATTEMPTS[key]
+        queue = ATTEMPTS[ip]
+        if len(queue) >= 10 or sum(map(len, ATTEMPTS.values())) >= 2000:
+            raise HTTPException(429, 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.')
+        if record:
+            queue.append(now)

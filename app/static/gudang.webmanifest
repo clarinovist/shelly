@@ -1,0 +1,34 @@
+{
+  "id": "/shelly/gudang/",
+  "name": "Gudang — Shelly",
+  "short_name": "Gudang",
+  "description": "Stok, kiriman, dan penyesuaian stok gudang.",
+  "start_url": "/shelly/gudang/",
+  "scope": "/shelly/gudang/",
+  "display": "standalone",
+  "orientation": "any",
+  "lang": "id",
+  "dir": "ltr",
+  "theme_color": "#102e30",
+  "background_color": "#f3f6f2",
+  "icons": [
+    {
+      "src": "/shelly/static/gudang-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/shelly/static/gudang-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/shelly/static/gudang-icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102e30"><meta name="robots" content="noindex,nofollow">
+  <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Gudang"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Gudang — Shelly</title>
+  <link rel="manifest" href="/shelly/gudang/manifest.webmanifest">
+  <link rel="icon" href="/shelly/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/shelly/static/gudang-apple-touch-180.png">
+  <link rel="stylesheet" href="/shelly/static/gudang.css">
+  <script defer src="/shelly/static/gudang-core.js"></script>
+  <script defer src="/shelly/static/gudang-views.js"></script>
+  <script defer src="/shelly/static/gudang-form.js"></script>
+  <script defer src="/shelly/static/gudang-ship.js"></script>
+  <script defer src="/shelly/static/gudang-receive.js"></script>
+  <script defer src="/shelly/static/gudang-adjust.js"></script>
+  <script defer src="/shelly/static/gudang.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#gudang-main">Lewati ke konten</a>
+<header class="app-header">
+  <div class="brand"><span aria-hidden="true">s.</span><strong>Gudang <small>SHELLY</small></strong></div>
+  <div class="app-status"><span id="network-dot" class="status-dot" aria-hidden="true"></span><span id="network-label">Online</span><button id="logout" type="button" hidden>Keluar</button></div>
+</header>
+<main id="gudang-main" tabindex="-1">
+  <div id="install-banner" class="banner info" hidden><p>Pasang Gudang di layar utama.</p><div class="banner-actions"><button id="install-app" class="primary" type="button">Pasang aplikasi</button><button id="install-dismiss" type="button">Tutup</button></div></div>
+  <div id="ios-tip" class="banner info" hidden><p><strong>Pasang di iPhone/iPad:</strong> ketuk Bagikan → Tambah ke Layar Utama.</p><div class="banner-actions"><button id="ios-tip-close" type="button">Tutup</button></div></div>
+
+  <section id="login-view" class="login-wrap">
+    <form id="login-form" class="card login-card">
+      <p class="eyebrow">APLIKASI GUDANG</p><h1>Masuk ke Aplikasi Gudang</h1>
+      <p class="support">Gunakan akun admin gudang. Akun dashboard dan kiosk tidak dapat dipakai di sini.</p>
+      <label for="login-username">Nama pengguna</label><input id="login-username" autocomplete="username" required maxlength="64" autocapitalize="none" spellcheck="false">
+      <label for="login-password">Kata sandi</label><input id="login-password" type="password" autocomplete="current-password" required maxlength="256">
+      <p id="login-error" class="error" role="alert"></p>
+      <button class="primary full" type="submit">Masuk</button>
+    </form>
+  </section>
+
+  <div id="app" hidden>
+    <p id="banner-posting" class="banner warn" role="status" hidden><strong>Pembukuan gudang belum diaktifkan.</strong> Stok tetap bisa dilihat, tetapi barang masuk, kiriman, dan penyesuaian belum dapat disimpan.</p>
+    <p id="banner-offline" class="banner warn" role="status" hidden><strong>Sedang offline.</strong> Tombol simpan nonaktif sampai koneksi kembali; tidak ada antrean offline.</p>
+    <p id="state-error" class="banner danger" role="alert" hidden></p>
+
+    <section id="view-stock" class="view" data-view="stock" aria-labelledby="stock-title">
+      <div class="view-head"><div><p class="eyebrow">STOK GUDANG</p><h1 id="stock-title" data-heading tabindex="-1">Stok barang</h1></div><button id="stock-refresh" type="button">Muat ulang</button></div>
+      <label class="sr-only" for="stock-search">Cari barang</label>
+      <input id="stock-search" class="search" type="search" placeholder="Cari nama atau kode barang" autocomplete="off" maxlength="60">
+      <p id="stock-summary" class="support" role="status"></p>
+      <div id="stock-list"></div>
+    </section>
+
+    <section id="view-movements" class="view" data-view="movements" aria-labelledby="movement-title" hidden>
+      <button id="movement-back" class="text-button" type="button">← Kembali ke stok</button>
+      <div class="card movement-head">
+        <p id="movement-code" class="eyebrow"></p><h1 id="movement-title" data-heading tabindex="-1"></h1>
+        <p id="movement-balance" class="balance-big"></p>
+        <div class="action-row"><button id="movement-receive" class="primary" type="button" hidden>Catat masuk</button><button id="movement-ship" class="primary" type="button" hidden>Kirim</button><button id="movement-adjust" type="button" hidden>Sesuaikan stok</button></div>
+      </div>
+      <h2 class="section-title">Riwayat mutasi</h2>
+      <p id="movement-feedback" class="support" role="status"></p>
+      <ol id="movement-list" class="row-list"></ol>
+      <div class="more-row"><button id="movement-more" type="button" hidden>Muat berikutnya</button></div>
+    </section>
+
+    <section id="view-receive" class="view" data-view="receive" aria-labelledby="receive-title" hidden>
+      <div id="receive-form-panel">
+        <div class="view-head"><div><p class="eyebrow">BARANG MASUK</p><h1 id="receive-title" data-heading tabindex="-1">Catat bahan baku masuk</h1><p class="support">Stok langsung bertambah setelah disimpan.</p></div></div>
+        <form id="receive-form" class="card" novalidate>
+          <div id="receive-lines"></div>
+          <button id="receive-add" type="button">+ Tambah bahan</button>
+          <label for="receive-reference">Referensi / nomor surat jalan <span class="optional">(opsional)</span></label><input id="receive-reference" maxlength="80" autocomplete="off">
+          <label for="receive-notes">Catatan <span class="optional">(opsional)</span></label><input id="receive-notes" maxlength="500" autocomplete="off">
+          <p id="receive-error" class="error" role="alert"></p>
+          <button id="receive-review" class="primary full" type="submit">Tinjau barang masuk</button>
+        </form>
+      </div>
+      <section id="receive-review-panel" class="card review-card" hidden>
+        <p class="eyebrow">PERIKSA SEBELUM SIMPAN</p><h1 id="receive-review-title" tabindex="-1">Apakah barang masuk ini sudah benar?</h1>
+        <dl id="receive-review-list" class="facts"></dl>
+        <p class="notice">Stok langsung bertambah setelah disimpan.</p>
+        <p id="receive-save-error" class="error" role="alert"></p>
+        <div id="receive-uncertain" class="uncertain" hidden><button id="receive-check-history" type="button">Periksa Riwayat</button><button id="receive-forget" type="button">Sudah tersimpan, mulai baru</button></div>
+        <div class="review-actions"><button id="receive-back" type="button">Kembali periksa</button><button id="receive-save" class="primary" type="button">Simpan barang masuk</button></div>
+      </section>
+      <section id="receive-done" class="card success-card" tabindex="-1" hidden>
+        <span class="success-mark" aria-hidden="true">✓</span><p class="eyebrow">BERHASIL TERSIMPAN</p><h1 id="receive-done-title"></h1>
+        <dl id="receive-done-list" class="facts"></dl><p id="receive-done-note" class="support" role="status"></p>
+        <div class="review-actions"><button id="receive-done-history" type="button">Lihat riwayat</button><button id="receive-again" class="primary" type="button">Catat lagi</button></div>
+      </section>
+    </section>
+
+    <section id="view-ship" class="view" data-view="ship" aria-labelledby="ship-title" hidden>
+      <div id="ship-form-panel">
+        <div class="view-head"><div><p class="eyebrow">KIRIM BARANG</p><h1 id="ship-title" data-heading tabindex="-1">Kirim barang jadi</h1><p class="support">Stok langsung berkurang setelah disimpan.</p></div></div>
+        <form id="ship-form" class="card" novalidate>
+          <div id="ship-lines"></div>
+          <button id="ship-add" type="button">+ Tambah barang</button>
+          <label for="ship-customer">Pelanggan <span class="optional">(opsional)</span></label><input id="ship-customer" maxlength="120" autocomplete="off">
+          <label for="ship-notes">Catatan <span class="optional">(opsional)</span></label><input id="ship-notes" maxlength="500" autocomplete="off">
+          <p id="ship-error" class="error" role="alert"></p>
+          <button id="ship-review" class="primary full" type="submit">Tinjau kiriman</button>
+        </form>
+      </div>
+      <section id="ship-review-panel" class="card review-card" hidden>
+        <p class="eyebrow">PERIKSA SEBELUM SIMPAN</p><h1 id="ship-review-title" tabindex="-1">Apakah kiriman ini sudah benar?</h1>
+        <dl id="ship-review-list" class="facts"></dl>
+        <p class="notice">Stok langsung berkurang setelah disimpan.</p>
+        <p id="ship-save-error" class="error" role="alert"></p>
+        <div id="ship-uncertain" class="uncertain" hidden><button id="ship-check-history" type="button">Periksa Riwayat</button><button id="ship-forget" type="button">Sudah tersimpan, mulai baru</button></div>
+        <div class="review-actions"><button id="ship-back" type="button">Kembali periksa</button><button id="ship-save" class="primary" type="button">Simpan kiriman</button></div>
+      </section>
+      <section id="ship-done" class="card success-card" tabindex="-1" hidden>
+        <span class="success-mark" aria-hidden="true">✓</span><p class="eyebrow">BERHASIL TERSIMPAN</p><h1 id="ship-done-title"></h1>
+        <dl id="ship-done-list" class="facts"></dl><p id="ship-done-note" class="support" role="status"></p>
+        <div class="review-actions"><button id="ship-done-history" type="button">Lihat riwayat</button><button id="ship-again" class="primary" type="button">Kirim lagi</button></div>
+      </section>
+    </section>
+
+    <section id="view-adjust" class="view" data-view="adjust" aria-labelledby="adjust-title" hidden>
+      <div id="adjust-form-panel">
+        <div class="view-head"><div><p class="eyebrow">PENYESUAIAN STOK</p><h1 id="adjust-title" data-heading tabindex="-1">Sesuaikan stok</h1><p class="support">Isi hasil hitung fisik dan alasannya. Angka lama tidak ditimpa.</p></div></div>
+        <p id="adjust-unavailable" class="banner warn" role="status" hidden><strong>Penyesuaian stok belum disiapkan.</strong> Migrasi penyimpanan harus disetujui admin lebih dulu; barang tetap bisa dilihat dan dikirim.</p>
+        <form id="adjust-form" class="card" novalidate><fieldset id="adjust-fields">
+          <label for="adjust-article">Barang</label><select id="adjust-article"></select>
+          <dl class="facts compact"><div><dt>Stok tercatat</dt><dd id="adjust-recorded">—</dd></div></dl>
+          <label for="adjust-counted">Hasil hitung fisik</label>
+          <div class="qty-field"><input id="adjust-counted" inputmode="decimal" maxlength="14" autocomplete="off" placeholder="0"><span id="adjust-unit">kg</span></div>
+          <p class="hint">Gunakan koma atau titik untuk desimal, tanpa pemisah ribuan.</p>
+          <p id="adjust-delta" class="delta" role="status"></p>
+          <label for="adjust-reason">Alasan penyesuaian <span class="optional">(wajib, minimal 5 karakter)</span></label>
+          <textarea id="adjust-reason" maxlength="500" rows="3" placeholder="Contoh: Stok opname mingguan, karung rusak"></textarea>
+          <p id="adjust-error" class="error" role="alert"></p>
+          <button id="adjust-review" class="primary full" type="submit">Tinjau penyesuaian</button>
+        </fieldset></form>
+      </div>
+      <section id="adjust-review-panel" class="card review-card" hidden>
+        <p class="eyebrow">PERIKSA SEBELUM SIMPAN</p><h1 id="adjust-review-title" tabindex="-1">Apakah penyesuaian ini sudah benar?</h1>
+        <dl id="adjust-review-list" class="facts"></dl>
+        <p class="notice">Tercatat sebagai mutasi baru, riwayat lama tidak diubah.</p>
+        <p id="adjust-save-error" class="error" role="alert"></p>
+        <div id="adjust-uncertain" class="uncertain" hidden><button id="adjust-check-history" type="button">Periksa Riwayat</button><button id="adjust-forget" type="button">Sudah tersimpan, mulai baru</button></div>
+        <div class="review-actions"><button id="adjust-back" type="button">Kembali periksa</button><button id="adjust-save" class="primary" type="button">Simpan penyesuaian</button></div>
+      </section>
+      <section id="adjust-done" class="card success-card" tabindex="-1" hidden>
+        <span class="success-mark" aria-hidden="true">✓</span><p class="eyebrow">BERHASIL TERSIMPAN</p><h1 id="adjust-done-title"></h1>
+        <dl id="adjust-done-list" class="facts"></dl><p id="adjust-done-note" class="support" role="status"></p>
+        <div class="review-actions"><button id="adjust-done-history" type="button">Lihat riwayat</button><button id="adjust-again" class="primary" type="button">Sesuaikan barang lain</button></div>
+      </section>
+    </section>
+
+    <section id="view-history" class="view" data-view="history" aria-labelledby="history-title" hidden>
+      <div class="view-head"><div><p class="eyebrow">RIWAYAT</p><h1 id="history-title" data-heading tabindex="-1">Riwayat gudang</h1></div></div>
+      <p class="support">Barang masuk, kiriman, dan penyesuaian dari aplikasi gudang. Tidak ada edit atau batal di sini; pembatalan dilakukan admin di dashboard.</p>
+      <div id="history-filter" class="chips" role="group" aria-label="Filter jenis dokumen">
+        <button type="button" class="chip" data-kind="" aria-pressed="true">Semua</button><button type="button" class="chip" data-kind="receipt" aria-pressed="false">Barang Masuk</button><button type="button" class="chip" data-kind="shipment" aria-pressed="false">Kiriman</button><button type="button" class="chip" data-kind="adjustment" aria-pressed="false">Penyesuaian</button>
+      </div>
+      <p id="history-feedback" class="support" role="status"></p>
+      <ol id="history-list" class="row-list"></ol>
+      <div class="more-row"><button id="history-more" type="button" hidden>Muat berikutnya</button></div>
+    </section>
+  </div>
+</main>
+<nav id="bottom-nav" class="bottom-nav" aria-label="Menu utama" hidden><div class="nav-inner">
+  <button type="button" data-nav="stock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zM3 7.5l9 4.5 9-4.5M12 12v9"/></svg><span>Stok</span></button>
+  <button type="button" data-nav="receive"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11M7.5 10 12 14.5 16.5 10M4 15v4h16v-4"/></svg><span>Masuk</span></button>
+  <button type="button" data-nav="ship"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h11v10H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/></svg><span>Kirim</span></button>
+  <button type="button" data-nav="adjust"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Sesuaikan</span></button>
+  <button type="button" data-nav="history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Riwayat</span></button>
+</div></nav>
+</body>
+</html>

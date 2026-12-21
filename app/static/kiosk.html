@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102e30"><meta name="robots" content="noindex,nofollow">
+  <title>Kiosk Produksi — Shelly</title>
+  <link rel="icon" href="/shelly/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/shelly/static/kiosk.css">
+  <script defer src="/shelly/static/kiosk.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#kiosk-main">Lewati ke input</a>
+<header class="kiosk-header">
+  <div class="kiosk-brand"><span>s.</span><strong>Ruang Produksi <small>RUANG-PRODUKSI-01</small></strong></div>
+  <div class="kiosk-status"><span id="network-dot" class="status-dot" aria-hidden="true"></span><span id="network-label">Online</span><button id="kiosk-logout" type="button">Keluar</button></div>
+</header>
+<main id="kiosk-main" tabindex="-1">
+  <section id="kiosk-login" class="kiosk-login">
+    <form id="kiosk-login-form" class="kiosk-card login-card">
+      <p class="eyebrow">KIOSK PENCATATAN BARANG JADI</p><h1>Masuk ke Ruang Produksi</h1>
+      <p class="support">Gunakan akun operator khusus Ruang Produksi. Supervisor tetap dapat masuk dengan akun admin bila diperlukan.</p>
+      <label for="kiosk-username">Nama pengguna</label><input id="kiosk-username" autocomplete="username" required maxlength="64">
+      <label for="kiosk-password">Kata sandi</label><input id="kiosk-password" type="password" autocomplete="current-password" required maxlength="256">
+      <p id="kiosk-login-error" class="error" role="alert"></p><button class="primary full" type="submit">Masuk ke kiosk</button>
+    </form>
+  </section>
+
+  <div id="kiosk-app" hidden>
+    <section class="shift-bar" aria-live="polite"><div><span class="eyebrow">PERIODE DIPILIH</span><strong id="kiosk-shift">Memuat…</strong></div><div id="kiosk-period-choice" class="shift-choice" hidden><span class="eyebrow">PILIH PERIODE</span><div id="kiosk-periods" role="group" aria-label="Periode pencatatan produksi"></div></div><div><span class="eyebrow">TOTAL PERIODE</span><strong id="kiosk-total">— kg</strong></div></section>
+    <p id="kiosk-late-warning" class="channel-warning late-warning" role="status" hidden><strong>Input terlambat.</strong> Data akan dicatat ke shift sebelumnya yang sudah selesai. Gunakan hanya untuk hasil shift tersebut.</p>
+    <p class="channel-warning"><strong>Kiosk adalah jalur utama.</strong> Jangan catat hasil fisik yang sama lagi melalui Telegram. Telegram hanya untuk cadangan saat kiosk tidak dapat digunakan.</p>
+    <p id="kiosk-state-error" class="error banner-error" role="alert" hidden></p>
+
+    <section id="kiosk-entry" class="kiosk-grid">
+      <article class="kiosk-card entry-card">
+        <div class="step"><span>1</span><div><h1>Siapa operatornya?</h1><p>Pilih orang yang menjalankan produksi.</p></div></div>
+        <div id="kiosk-workers" class="choice-grid" role="group" aria-label="Operator produksi"></div>
+        <div class="step"><span>2</span><div><h2>Pilih barang jadi</h2><p>Satu barang per input agar mudah diperiksa.</p></div></div>
+        <div id="kiosk-items" class="choice-grid" role="group" aria-label="Barang jadi"></div>
+        <div class="step"><span>3</span><div><h2>Masukkan tambahan hasil</h2><p>Bukan total berjalan pada shift.</p></div></div>
+        <label class="kg-field" for="kiosk-kg"><input id="kiosk-kg" inputmode="decimal" maxlength="20" placeholder="0" autocomplete="off"><span>kg</span></label>
+        <p class="hint">Gunakan koma atau titik untuk desimal, tanpa pemisah ribuan.</p>
+        <p id="kiosk-entry-error" class="error" role="alert"></p>
+        <button id="kiosk-review" class="primary full" type="button">Tinjau &amp; simpan</button>
+      </article>
+
+      <aside class="kiosk-card recent-card">
+        <div class="recent-heading"><div><p class="eyebrow">PENCEGAHAN DUPLIKASI</p><h2>5 input kiosk terakhir</h2></div><button id="kiosk-refresh" type="button">Muat ulang</button></div>
+        <p class="support">Periksa daftar ini sebelum menyimpan ulang ketika koneksi bermasalah.</p>
+        <ol id="kiosk-recent" class="recent-list"></ol>
+        <button id="kiosk-history-open" class="dashboard-link" type="button">Riwayat Ruang Produksi →</button>
+      </aside>
+    </section>
+
+    <section id="kiosk-history" class="kiosk-card room-history" hidden>
+      <div class="recent-heading"><div><p class="eyebrow">RUANG-PRODUKSI-01</p><h1>Riwayat Ruang Produksi</h1></div><button id="kiosk-history-close" type="button">Kembali ke input</button></div>
+      <p class="support">Hanya input yang berasal dari kiosk ruang ini. Koreksi mengubah kg barang yang sama dan selalu masuk audit.</p>
+      <p id="kiosk-history-feedback" class="error" role="status"></p>
+      <div id="kiosk-history-list" class="room-history-list"></div>
+      <div class="history-actions"><button id="kiosk-history-more" type="button" hidden>Muat berikutnya</button></div>
+    </section>
+
+    <dialog id="kiosk-correction" class="correction-dialog">
+      <form id="kiosk-correction-form" method="dialog">
+        <p class="eyebrow">KOREKSI RUANG PRODUKSI</p><h2 id="kiosk-correction-title">Koreksi input</h2><p id="kiosk-correction-context" class="support"></p>
+        <label for="kiosk-correction-kg">Hasil yang benar (kg)</label><input id="kiosk-correction-kg" inputmode="decimal" maxlength="20" required>
+        <label for="kiosk-correction-reason">Alasan koreksi</label><textarea id="kiosk-correction-reason" minlength="5" maxlength="500" required placeholder="Contoh: salah baca timbangan"></textarea>
+        <p id="kiosk-correction-feedback" class="error" role="alert"></p>
+        <div class="review-actions"><button id="kiosk-correction-close" type="button">Batal</button><button id="kiosk-correction-save" class="primary" type="submit">Simpan koreksi</button></div>
+      </form>
+    </dialog>
+
+    <section id="kiosk-review-panel" class="kiosk-card review-card" hidden>
+      <p class="eyebrow">PERIKSA SEBELUM SIMPAN</p><h1>Apakah data ini sudah benar?</h1>
+      <dl><div><dt>Operator</dt><dd id="review-operator"></dd></div><div><dt>Barang jadi</dt><dd id="review-item"></dd></div><div><dt>Tambahan hasil</dt><dd id="review-kg"></dd></div><div><dt>Periode</dt><dd id="review-period"></dd></div></dl>
+      <p id="review-late-warning" class="review-warning" hidden><strong>Konfirmasi input terlambat:</strong> hasil ini benar milik shift sebelumnya yang sudah selesai.</p>
+      <p class="review-warning">Angka ini akan <strong>ditambahkan</strong> ke total shift dan bukan mengganti total berjalan.</p>
+      <p id="kiosk-save-error" class="error" role="alert"></p>
+      <div class="review-actions"><button id="kiosk-back" type="button">Kembali periksa</button><button id="kiosk-save" class="primary" type="button">Konfirmasi &amp; simpan</button></div>
+    </section>
+
+    <section id="kiosk-success" class="kiosk-card success-card" tabindex="-1" hidden>
+      <span class="success-mark" aria-hidden="true">✓</span><p class="eyebrow">BERHASIL TERSIMPAN</p><h1 id="success-title"></h1><p id="success-detail"></p>
+      <button id="kiosk-next" class="primary" type="button">Input berikutnya</button>
+    </section>
+  </div>
+</main>
+</body>
+</html>

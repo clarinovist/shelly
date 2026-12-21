@@ -1,0 +1,18 @@
+.tariff-summary { margin-bottom: 24px; }
+.tariff-summary .panel-header { flex-wrap: wrap; }
+.tariff-breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding: 20px 24px 0; }
+.tariff-breakdown > div { min-width: 0; padding: 16px; border-radius: 10px; background: #edf3ec; }
+.tariff-breakdown > div:last-child { background: #faf0df; }
+.tariff-breakdown span, .tariff-breakdown small { display: block; font-size: 12px; color: #576b59; }
+.tariff-breakdown strong { display: block; margin: 8px 0; font-size: 24px; font-weight: 600; overflow-wrap: anywhere; }
+.tariff-summary > .form-help { padding: 0 24px 20px; }
+#tou-tariff-fields { margin-top: 14px; padding: 0 16px 16px; border: 1px solid var(--line); border-radius: 10px; background: #f7f9f5; }
+#tariff_mode, input[type=time] { min-width: 0; max-width: 100%; }
+@media (max-width: 767px) {
+  .tariff-breakdown { padding: 18px 18px 0; gap: 12px; }
+  .tariff-breakdown > div { padding: 14px; }
+  .tariff-breakdown strong { font-size: 22px; }
+  .tariff-summary > .form-help { padding: 0 18px 18px; }
+  #tariff_mode { font-size: 16px; }
+}
+@media (max-width: 359px) { .tariff-breakdown { grid-template-columns: minmax(0, 1fr); } }
