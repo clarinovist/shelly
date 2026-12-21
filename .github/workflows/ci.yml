@@ -54,5 +54,9 @@ jobs:
           CHROME_PATH: /usr/bin/google-chrome
         run: |
           .github/scripts/start-chrome.sh
-          .venv/bin/python tests/run-workspace-browser.py
-          .venv/bin/python tests/run-production-kiosk-browser.py
+          # Semua runner yang bisa dipilih release.py / release_strict.py sebagai gate deploy.
+          for suite in workspace production-kiosk production-workflow gudang daily-energy production admin-tables; do
+            echo "::group::$suite"
+            .venv/bin/python "tests/run-$suite-browser.py"
+            echo "::endgroup::"
+          done
