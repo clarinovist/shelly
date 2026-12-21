@@ -21,8 +21,8 @@ async function click(selector){
 }
 async function set(id,value){await page.$eval('#'+id,(e,v)=>{e.value=v;e.dispatchEvent(new Event('input',{bubbles:true}));},value);}
 async function login(user){await page.type('#username',user);await page.type('#password',`isolated-${user}-password`);await click('#login-form button');await page.waitForSelector('#app-screen:not([hidden])');}
-async function production(){await page.waitForSelector('#app-screen:not([hidden])');await click('[data-page="production"]');await click('[data-section-target="production:manage"]');for(const id of ['production-workers-panel','production-settings'])if(!await page.$eval('#'+id,e=>e.open))await click('#'+id+' > summary');await page.waitForFunction(()=>document.querySelector('#production-worker-list tbody th'));}
-async function owners(){await page.waitForSelector('#app-screen:not([hidden])');await click('[data-page="settings"]');await click('[data-section-target="settings:telegram"]');await page.waitForFunction(()=>document.querySelector('#owners-list tbody th'));}
+async function production(){await page.waitForSelector('#app-screen:not([hidden])');await click('[data-page="production"]');await page.waitForSelector('[data-section-target="production:manage"]',{visible:true});await click('[data-section-target="production:manage"]');for(const id of ['production-workers-panel','production-settings'])if(!await page.$eval('#'+id,e=>e.open))await click('#'+id+' > summary');await page.waitForFunction(()=>document.querySelector('#production-worker-list tbody th'));}
+async function owners(){await page.waitForSelector('#app-screen:not([hidden])');await click('[data-page="settings"]');await page.waitForSelector('[data-section-target="settings:telegram"]',{visible:true});await click('[data-section-target="settings:telegram"]');await page.waitForFunction(()=>document.querySelector('#owners-list tbody th'));}
 async function count(id,n){assert.equal(await page.$$eval('#'+id+' tbody th',e=>e.length),n);}
 async function search(id,text){await set(id+'-search',text);}
 async function listing(id){return page.$eval('#'+id+' tbody',e=>e.textContent);}
