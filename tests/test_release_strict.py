@@ -57,8 +57,11 @@ def test_headless_browser_reuses_an_existing_debugger(monkeypatch):
     assert FakeChrome.started == []
 
 
-def test_headless_browser_starts_and_stops_its_own_headless_chrome(monkeypatch):
+def test_headless_browser_starts_and_stops_its_own_headless_chrome(monkeypatch, tmp_path):
     FakeChrome.started = []
+    chrome_binary = tmp_path / 'chrome'
+    chrome_binary.touch()
+    monkeypatch.setattr(release, 'CHROME_BINARY', chrome_binary)
     answers = iter([False, False, True])
     monkeypatch.setattr(release, 'browser_listening', lambda: next(answers))
     monkeypatch.setattr(release.subprocess, 'Popen', FakeChrome)
