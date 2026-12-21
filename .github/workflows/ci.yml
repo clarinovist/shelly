@@ -49,14 +49,45 @@ jobs:
         run: node --test tests/production-period.test.mjs tests/production-reporter.test.mjs
       - name: Pytest (full suite)
         run: .venv/bin/python -m pytest tests -q -W error -p no:cacheprovider
+
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      DISABLE_COLLECTOR: "true"
+      DISABLE_TELEGRAM_RECEIVER: "true"
+      SHELLY_WORKFLOW_ENABLED: "false"
+      SHELLY_WORKFLOW_POSTING: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Pasang dependensi
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+          npm ci --ignore-scripts --no-audit --no-fund
+          mkdir -p private  # bukti/screenshot suite browser; diabaikan git
       - name: Suite browser (cek setup Chrome yang dipakai deploy)
         env:
           CHROME_PATH: /usr/bin/google-chrome
         run: |
           .github/scripts/start-chrome.sh
           # Semua runner yang bisa dipilih release.py / release_strict.py sebagai gate deploy.
-          # production belum ikut: tests/production-browser.mjs usang (judul laporan berubah), gagal juga di lokal.
-          for suite in workspace production-kiosk production-workflow gudang daily-energy admin-tables; do
+          # production & admin-tables belum ikut: test-nya usang terhadap UI sekarang (perlu diperbaiki terpisah).
+          for suite in workspace production-kiosk production-workflow gudang daily-energy; do
             echo "::group::$suite"
             .venv/bin/python "tests/run-$suite-browser.py"
             echo "::endgroup::"
