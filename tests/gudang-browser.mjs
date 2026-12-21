@@ -1,12 +1,12 @@
-import puppeteer from '/Users/nugroho/.pi/agent/skills/browser-tools/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+import puppeteer from 'puppeteer-core';
 import assert from 'node:assert/strict';
 
 const base=process.env.TEST_URL;assert.equal(base,'http://localhost:8123');
-const SHOTS='/private/tmp/claude-501/s/391866858881/scratchpad/';
+const SHOTS=process.env.SHOTS_DIR||(await import('node:os')).tmpdir()+'/';
 const MOBILE={width:375,height:812,isMobile:true,hasTouch:true};
 const VIEWPORTS=[[320,700,true],[375,812,true],[768,1000,false],[1024,768,false]];
 const XSS='<img src=x onerror="window.__xss=1">';
-const browser=await puppeteer.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+const browser=await puppeteer.launch({executablePath:(process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),headless:true});
 const page=await browser.newPage(),errors=[],external=[],httpNoise=[];let lose=null,override=null;
 page.on('pageerror',error=>errors.push(error.message));
 page.on('console',message=>{

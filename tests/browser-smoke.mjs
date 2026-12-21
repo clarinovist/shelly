@@ -1,4 +1,4 @@
-import puppeteer from '/Users/nugroho/.pi/agent/skills/browser-tools/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+import puppeteer from 'puppeteer-core';
 import fs from 'node:fs';
 const base = process.env.TEST_URL || 'http://localhost:8092';
 const env = Object.fromEntries(fs.readFileSync(new URL('../.env', import.meta.url), 'utf8').trim().split('\n').map(l => { const i = l.indexOf('='); return [l.slice(0,i),l.slice(i+1)]; }));

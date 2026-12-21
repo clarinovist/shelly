@@ -1,4 +1,4 @@
-import puppeteer from '/Users/nugroho/.pi/agent/skills/browser-tools/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+import puppeteer from 'puppeteer-core';
 import assert from 'node:assert/strict';
 
 // UX Plan A layout contract (UX-PLAN-A-CSS.md). Read-only: logs in, navigates, measures. No business mutations.

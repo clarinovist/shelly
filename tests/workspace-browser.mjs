@@ -1,4 +1,4 @@
-import puppeteer from '/Users/nugroho/.pi/agent/skills/browser-tools/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+import puppeteer from 'puppeteer-core';
 import assert from 'node:assert/strict';
 const base = process.env.TEST_URL;
 assert.equal(base, 'http://localhost:8097', 'Disposable local server only');

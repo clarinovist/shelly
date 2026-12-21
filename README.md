@@ -40,9 +40,15 @@ Password di `.env` hanya untuk bootstrap awal; setelah akun dibuat, ganti lewat 
 .venv/bin/python -m pytest tests -q
 ```
 
-Harness browser (`tests/*-browser.mjs`, `tests/run-*-browser.py`) memakai puppeteer-core dan Chrome headless; sesuaikan path import puppeteer dengan instalasi lokal.
+Harness browser (`tests/*-browser.mjs`, `tests/run-*-browser.py`) memakai `puppeteer-core` (`npm ci`) dan Chrome headless. Suite yang memakai `puppeteer.connect` butuh Chrome dengan `--remote-debugging-port=9223`; path Chrome bisa diatur lewat `CHROME_PATH`.
 
-## Deploy
+## CI/CD (GitHub Actions)
+
+- **CI** (`.github/workflows/ci.yml`): setiap push dan PR menjalankan `pip check`, test node, dan full pytest.
+- **Deploy** (`.github/workflows/deploy.yml`): setiap push ke `main` menjalankan `scripts/release.py --risk auto` (gate fokus, overlay image, backup, cutover, verifikasi live) bila variabel repo `DEPLOY_ENABLED=true`. Perubahan berisiko tinggi ditolak alat ini; rilis lewat **Actions → Deploy → Run workflow** dengan mode `strict`, `dry_run` off, dan `confirm_sha` = SHA pendek HEAD.
+- Secret di environment `production`: `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS`, `SSH_HOST`. Log rilis hanya menampilkan ringkasan karena repo ini publik.
+
+## Deploy manual
 
 ```bash
 docker compose up -d --build

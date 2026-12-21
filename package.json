@@ -1,0 +1,8 @@
+{
+  "name": "shelly-browser-tests",
+  "private": true,
+  "description": "Dependensi harness browser (tests/*-browser.mjs).",
+  "devDependencies": {
+    "puppeteer-core": "25.16.0"
+  }
+}

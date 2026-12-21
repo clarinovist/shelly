@@ -1,0 +1,99 @@
+name: Deploy
+
+# Push ke main: alat rilis cepat (scripts/release.py --risk auto) jalan otomatis
+# bila variabel repo DEPLOY_ENABLED = true. Perubahan berisiko tinggi ditolak alat
+# itu dan harus lewat "Run workflow" dengan mode strict + confirm_sha.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "fast = alat rilis cepat; strict = jalur strict (perubahan berisiko tinggi)"
+        type: choice
+        options: [fast, strict]
+        default: fast
+      dry_run:
+        description: "Hanya klasifikasi dan cek koneksi, tanpa deploy"
+        type: boolean
+        default: true
+      confirm_sha:
+        description: "Wajib untuk strict tanpa dry-run: SHA pendek (7 karakter) commit HEAD"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.DEPLOY_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    environment: production
+    # Jangan dipotong terlalu ketat: cutover di VPS tidak boleh diputus di tengah jalan.
+    timeout-minutes: ${{ inputs.mode == 'strict' && 30 || 12 }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      CHROME_PATH: /usr/bin/google-chrome
+      MODE: ${{ inputs.mode || 'fast' }}
+      DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Pasang dependensi
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Siapkan SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host nugrohopramono\n  HostName %s\n  User root\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' "$SSH_HOST" > ~/.ssh/config
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
+      - name: Tentukan base rilis
+        id: base
+        env:
+          FALLBACK_BASE: ${{ vars.DEPLOY_BASE }}
+        run: .github/scripts/resolve-base.sh
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: private/release-cache
+          key: release-image-${{ github.sha }}
+          restore-keys: release-image-
+      - name: Chrome headless
+        if: env.DRY_RUN != 'true'
+        run: .github/scripts/start-chrome.sh
+      - name: Rilis
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          CONFIRM_SHA: ${{ inputs.confirm_sha }}
+        run: .github/scripts/release.sh
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && env.DRY_RUN != 'true' && hashFiles('private/release-cache/*.tar') != ''
+        with:
+          path: private/release-cache
+          key: release-image-${{ github.sha }}-${{ github.run_attempt }}

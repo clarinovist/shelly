@@ -1,5 +1,5 @@
 // Shared helpers for the history-only Persediaan browser harnesses (disposable local server only).
-import puppeteer from '/Users/nugroho/.pi/agent/skills/browser-tools/node_modules/puppeteer-core/lib/puppeteer/puppeteer-core.js';
+import puppeteer from 'puppeteer-core';
 import assert from 'node:assert/strict';
 
 export const BASE = process.env.TEST_URL;
@@ -9,7 +9,7 @@ export const WIDTHS = [320, 390, 768, 1440];
 export const DOCUMENT_TABS = ['receipt', 'production', 'shipment', 'recap'];
 export const WRITE_CONTROL_IDS = ['wf-operator-home', 'wf-source-open', 'wf-sources-panel', 'wf-resume', 'wf-create', 'wf-manual-help',
   'wf-editor', 'wf-form', 'wf-save', 'wf-new', 'wf-kind-dialog', 'wf-edit'];
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = (process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const READ_BUDGET = 140; // the server answers 180 workflow reads per minute per session; stay well under
 const WINDOW_MS = 60000;
 const PASSWORD_ENV = {admin: 'ADMIN_PASSWORD', viewer: 'VIEWER_PASSWORD', 'inventory-control': 'INVENTORY_CONTROL_PASSWORD'};
