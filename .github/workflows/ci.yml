@@ -48,3 +48,10 @@ jobs:
         run: node --test tests/production-period.test.mjs tests/production-reporter.test.mjs
       - name: Pytest (full suite)
         run: .venv/bin/python -m pytest tests -q -W error -p no:cacheprovider
+      - name: Suite browser (cek setup Chrome yang dipakai deploy)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: |
+          .github/scripts/start-chrome.sh
+          .venv/bin/python tests/run-workspace-browser.py
+          .venv/bin/python tests/run-production-kiosk-browser.py
