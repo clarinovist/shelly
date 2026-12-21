@@ -16,8 +16,17 @@ from test_telegram_quick import count, reply, session
 FORBIDDEN = ('kwh', 'biaya', 'rp/kg', 'rp_per_kg', 'kg/kwh', 'cakupan', 'tarif', 'listrik', 'produktivitas', 'konsumsi', 'energi tercatat', 'alokasi estimasi')
 
 
+def visible(body):
+    """Drop callback_data: its random token can contain a forbidden substring by chance."""
+    if isinstance(body, dict):
+        return {key: visible(value) for key, value in body.items() if key != 'callback_data'}
+    if isinstance(body, list):
+        return [visible(value) for value in body]
+    return body
+
+
 def assert_operational(body):
-    text = json.dumps(body, ensure_ascii=False).lower()
+    text = json.dumps(visible(body), ensure_ascii=False).lower()
     assert not any(word in text for word in FORBIDDEN), text
 
 
