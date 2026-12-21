@@ -63,6 +63,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt
           npm ci --ignore-scripts --no-audit --no-fund
+          mkdir -p private  # bukti/screenshot suite browser; diabaikan git
       - name: Siapkan SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}

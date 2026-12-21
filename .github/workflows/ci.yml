@@ -42,6 +42,7 @@ jobs:
           python -m venv .venv
           .venv/bin/pip install --quiet --disable-pip-version-check -r requirements-dev.txt
           npm ci --ignore-scripts --no-audit --no-fund
+          mkdir -p private  # bukti/screenshot suite browser; diabaikan git
       - name: pip check
         run: .venv/bin/python -m pip check
       - name: Test node
