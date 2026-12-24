@@ -19,8 +19,8 @@ def _outputs(row, articles):
         raise ValueError('Laporan sumber sudah dibatalkan.')
     if not row['items'] or sum(i['grams'] for i in row['items']) != row['grams']:
         raise ValueError('Rincian produk sumber belum lengkap; koreksi laporan terlebih dahulu.')
-    if len(row['items']) >= 20:
-        raise ValueError('Terlalu banyak produk untuk satu dokumen bahan (maksimal 20 baris termasuk bahan). Perlu penanganan terpisah tanpa memecah hasil otomatis.')
+    if len(row['items']) > entries.items.MAX_LINES:
+        raise ValueError('Terlalu banyak produk untuk satu dokumen (maksimal 20 baris termasuk bahan). Perlu penanganan terpisah tanpa memecah hasil otomatis.')
     result = []
     for item in row['items']:
         article = articles.get(item['item_id'])

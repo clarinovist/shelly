@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from decimal import Decimal
 from functools import wraps
 
@@ -92,6 +93,17 @@ def atomic_entry_write(operation):
     return wrapped
 
 
+@contextmanager
+def stock_errors():
+    """Ledger rules raise plain ValueError; callers only translate production errors."""
+    try:
+        yield
+    except Error:
+        raise
+    except ValueError as exc:
+        raise Error(str(exc)) from exc
+
+
 def _stock_outputs(c, values):
     """Map measured production item lines to reconciled stock articles."""
     if not values:
@@ -117,13 +129,24 @@ def _stock_opening_guard(c, article, operational_day):
         raise Error(str(exc)) from exc
 
 
+def _precedes_opening(c, mapped, operational_day):
+    """True when every article's opening balance already counts this production day."""
+    from . import production_openings as openings
+    starts = [openings.day(c, article['id']) for article, _ in mapped]
+    return bool(starts) and all(start is not None and operational_day < start for start in starts)
+
+
+def _has_stock_document(c, entry_id):
+    return c.execute('SELECT 1 FROM workflow_documents WHERE linked_entry_id=?', (entry_id,)).fetchone() is not None
+
+
 def _post_stock_entry(c, entry, values, *, force=False):
     """Post one production receipt exactly once inside the caller transaction."""
     if not (force or automatic_stock_enabled()) or not values:
         return
     if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_documents'").fetchone():
         return
-    if c.execute('SELECT 1 FROM workflow_documents WHERE linked_entry_id=?', (entry['id'],)).fetchone():
+    if _has_stock_document(c, entry['id']):
         return
     mapped = _stock_outputs(c, values)
     for article, _ in mapped:
@@ -137,11 +160,12 @@ def _post_stock_entry(c, entry, values, *, force=False):
         'lines': [{'article_id': article['id'], 'role': 'output', 'quantity': quantity, 'unit': 'kg'}
                   for article, quantity in mapped],
     }
-    document = store.create(c, body, entry['reported_by'],
-                            f'production-stock-entry-{entry["id"]}-v{entry["version"]}')
-    movements = inventory.movement_plan(c, document)
-    inventory.post_movements(c, document['id'], movements)
-    store.transition(c, document, 'posted', entry['actor'], 'Otomatis dari input produksi')
+    with stock_errors():
+        document = store.create(c, body, entry['reported_by'],
+                                f'production-stock-entry-{entry["id"]}-v{entry["version"]}')
+        movements = inventory.movement_plan(c, document)
+        inventory.post_movements(c, document['id'], movements)
+        store.transition(c, document, 'posted', entry['actor'], 'Otomatis dari input produksi')
 
 
 def _replace_stock_entry(c, previous, current, values):
@@ -151,15 +175,19 @@ def _replace_stock_entry(c, previous, current, values):
     linked = c.execute("""SELECT * FROM workflow_documents WHERE linked_entry_id=? AND status='posted'
         AND json_extract(payload,'$.source_entry_id') IS NOT NULL AND request_key LIKE ?""",
         (previous['id'], f'production-stock-entry-{previous["id"]}-v%')).fetchone()
+    active = current['status'] == 'active'
+    mapped = _stock_outputs(c, values) if active else []
     if not linked:
-        if current['status'] == 'active':
+        # Production before the opening day is already inside the opening balance.
+        if active and not _precedes_opening(c, mapped, current['operational_day']):
             _post_stock_entry(c, current, values)
         return
     from . import production_workflow_store as store, production_inventory as inventory
-    document = store.get(c, linked['id'])
-    inventory.reverse(c, document['id'])
+    with stock_errors():
+        document = store.get(c, linked['id'])
+        inventory.reverse(c, document['id'], {article['id']: Decimal(quantity) for article, quantity in mapped})
     store.transition(c, document, 'cancelled', current['actor'], 'Otomatis: input produksi dikoreksi atau dibatalkan')
-    if current['status'] == 'active':
+    if active:
         _post_stock_entry(c, current, values)
 
 
@@ -245,8 +273,10 @@ def revise(c, entry_id, grams, actor, expected_version, reason, *, operator_id=N
         operator_id, name = worker(c, operator_id, prior)
         if automatic_stock_enabled():
             operation_day = target['day'] if target else prior['operational_day']
-            for article, _ in _stock_outputs(c, values):
-                _stock_opening_guard(c, article, operation_day)
+            mapped = _stock_outputs(c, values)
+            if _has_stock_document(c, entry_id) or not _precedes_opening(c, mapped, operation_day):
+                for article, _ in mapped:
+                    _stock_opening_guard(c, article, operation_day)
     if target and target['start'] != prior['start']:
         legacy = c.execute('SELECT * FROM production_hours WHERE start<? AND period_end>?',
                            (target['end'], target['start'])).fetchall()

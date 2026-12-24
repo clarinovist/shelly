@@ -114,6 +114,10 @@ def delete(c, article_id, expected_version, expected_item_updated, actor):
             raise ValueError('Barang berubah. Muat ulang Daftar barang.')
         if prior['kind'] != 'product' or prior['production_item_id'] is None:
             raise ValueError('Gunakan status Nonaktif untuk bahan, afal, atau barang yang belum terhubung.')
+        remaining = inventory.balance(c, prior)
+        if remaining:
+            raise ValueError(f'Barang masih memiliki stok {format(remaining.normalize(), "f")} {prior["unit"]}. '
+                             'Kirim atau sesuaikan stoknya menjadi 0 sebelum menghapus.')
         item = legacy_item(c, prior['production_item_id'], expected_item_updated)
         production_catalog.delete(c, 'items', item['id'], item['updated'], actor)
         inventory.save_article(c, prior['code'], prior['name'], prior['kind'], actor,

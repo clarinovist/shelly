@@ -126,13 +126,23 @@ def movement_history(c, identity, limit, offset):
     return {'article': current, 'rows': rows, 'total': total, 'offset': offset, 'limit': limit}
 
 
-def reverse(c, document_id):
+def reverse(c, document_id, incoming=None):
+    """Append reversals; `incoming` is what the same transaction posts right after.
+
+    Goods already shipped only block a correction when the net result is negative,
+    so {article_id: Decimal} replacements count towards the balance check.
+    """
     require_transaction(c)
+    incoming = incoming or {}
     rows = [dict(r) for r in c.execute('SELECT * FROM workflow_movements WHERE document_id=? AND reversal_of IS NULL ORDER BY id', (document_id,))]
     for r in rows:
         current = article(c, r['article_id'])
         available = balance(c, current)
-        if current['unit'] != r['unit'] or available is None or available - Decimal(r['quantity']) < 0:
-            raise ValueError('Stok sudah terpakai atau satuan berubah; pembatalan ditolak.')
+        if current['unit'] != r['unit'] or available is None:
+            raise ValueError('Satuan barang berubah; pembatalan ditolak.')
+        remaining = available - Decimal(r['quantity']) + incoming.get(r['article_id'], Decimal(0))
+        if remaining < 0:
+            raise ValueError(f'Stok {current["code"]} sudah terpakai atau dikirim; hasilnya akan minus '
+                             f'{format(-remaining, "f")} {current["unit"]}. Batalkan pengiriman terkait atau perbaiki jumlahnya.')
     c.executemany('INSERT INTO workflow_movements(document_id,article_id,unit,quantity,reversal_of,created) VALUES (?,?,?,?,?,?)',
                   [(document_id, r['article_id'], r['unit'], format(-Decimal(r['quantity']), 'f'), r['id'], time.time()) for r in rows])
