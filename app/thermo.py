@@ -65,7 +65,7 @@ def device_for_token(request: Request):
         row = c.execute('SELECT id FROM thermo_devices WHERE token_hash=? AND active=1',
                         (security.token_hash(token),)).fetchone() if token else None
     if not row:
-        security.throttle(request, record=True)
+        security.throttle(request, record=True, scope='thermo')
         raise HTTPException(401, 'Token perangkat tidak valid.')
     return row['id']
 

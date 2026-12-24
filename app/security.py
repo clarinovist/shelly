@@ -28,15 +28,28 @@ KIOSK_USERNAME = 'operator-produksi'
 INVENTORY_USERNAME = 'inventory-control'
 GUDANG_ROLES = frozenset(('gudang',))
 GUDANG_USERNAME = 'admin-gudang'
+# Each scrypt call needs 16 MB; unbounded parallel logins could exhaust the container.
+SCRYPT_PARALLEL = 4
+SCRYPT_WAIT_SECONDS = 10
+SCRYPT_SLOTS = threading.BoundedSemaphore(SCRYPT_PARALLEL)
 DASHBOARD_DENIED = {
     'kiosk': 'Akun ini hanya dapat digunakan di Ruang Produksi.',
     'gudang': 'Akun ini hanya dapat digunakan di Aplikasi Gudang.',
 }
 
 
+def derive_key(password, salt):
+    if not SCRYPT_SLOTS.acquire(timeout=SCRYPT_WAIT_SECONDS):
+        raise HTTPException(503, 'Server sedang sibuk. Coba masuk lagi sebentar.')
+    try:
+        return hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
+    finally:
+        SCRYPT_SLOTS.release()
+
+
 def hash_password(password):
     salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=16384, r=8, p=1)
+    digest = derive_key(password, salt)
     return base64.b64encode(salt + digest).decode()
 
 
@@ -46,7 +59,7 @@ DUMMY_PASSWORD_HASH = hash_password('invalid-user-placeholder')
 def verify_password(password, stored):
     try:
         data = base64.b64decode(stored)
-        digest = hashlib.scrypt(password.encode(), salt=data[:16], n=16384, r=8, p=1)
+        digest = derive_key(password, data[:16])
         return hmac.compare_digest(data[16:], digest)
     except (ValueError, TypeError):
         return False
@@ -142,11 +155,16 @@ def gudang_session(request: Request):
     return user
 
 
-def throttle(request, *, record=False):
-    """Reject excessive attempts; only failures are recorded, so valid logins never consume quota."""
+def throttle(request, *, record=False, scope=None):
+    """Reject excessive attempts; only failures are recorded, so valid logins never consume quota.
+
+    A scope keeps its own quota: a sensor with an old token must not lock out people
+    signing in from the same building.
+    """
     now = time.time()
     # Peer headers are accepted only from the loopback nginx proxy by uvicorn.
     ip = request.client.host if request.client else 'unknown'
+    source = f'{scope}:{ip}' if scope else ip
     # FastAPI sync handlers run concurrently in a thread pool.
     with ATTEMPTS_LOCK:
         for key in list(ATTEMPTS):
@@ -154,7 +172,7 @@ def throttle(request, *, record=False):
                 ATTEMPTS[key].popleft()
             if not ATTEMPTS[key]:
                 del ATTEMPTS[key]
-        queue = ATTEMPTS[ip]
+        queue = ATTEMPTS[source]
         if len(queue) >= 10 or sum(map(len, ATTEMPTS.values())) >= 2000:
             raise HTTPException(429, 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.')
         if record:

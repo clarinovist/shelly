@@ -1,7 +1,7 @@
 """Focused touch intake for the current factory shift; reuses production entries."""
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import db, production, production_entries as entries, production_items as items, production_shifts as shifts, security
@@ -152,7 +152,7 @@ def room_history(limit: int = Query(25, ge=1, le=100), offset: int = Query(0, ge
 
 
 @router.put('/entries/{entry_id}')
-def correct_room_entry(entry_id: int, body: KioskCorrection, user=Depends(security.kiosk_session)):
+def correct_room_entry(body: KioskCorrection, entry_id: int = Path(ge=1, le=2**63-1), user=Depends(security.kiosk_session)):
     try:
         with db.connect() as c:
             c.execute('BEGIN IMMEDIATE')

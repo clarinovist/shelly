@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Path as PathParam, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
@@ -87,9 +88,19 @@ async def validation_error(request, exc):
     ]})
 
 
+@app.exception_handler(sqlite3.OperationalError)
+async def database_unavailable(request, exc):
+    reason = getattr(exc, 'sqlite_errorname', '')
+    log.error('Database error (%s) on %s', reason or 'unknown', request.method)
+    if not reason.startswith(('SQLITE_BUSY', 'SQLITE_LOCKED')):
+        return JSONResponse({'detail': 'Terjadi kesalahan database. Hubungi admin.'}, status_code=500)
+    # Writers wait 15 s for the lock; after that nothing was saved and a retry is safe.
+    return JSONResponse({'detail': 'Database sedang sibuk; data belum disimpan. Coba lagi sebentar.'}, status_code=503)
+
+
 @app.middleware('http')
 async def harden(request: Request, call_next):
-    if request.method in ('POST', 'PUT', 'PATCH'):
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
         if request.headers.get('content-type', '').split(';')[0] != 'application/json':
             return JSONResponse({'detail': 'Gunakan application/json.'}, status_code=415)
         body = bytearray()
@@ -418,7 +429,7 @@ def alert_history(status: Literal['all', 'active', 'resolved'] = 'active',
 
 
 @app.post('/shelly/api/alerts/{alert_id}/ack')
-def acknowledge(alert_id: int, user=Depends(security.admin)):
+def acknowledge(alert_id: int = PathParam(ge=1, le=2**63-1), user=Depends(security.admin)):
     with db.connect() as c:
         result = c.execute('UPDATE alerts SET acknowledged=COALESCE(acknowledged,?) WHERE id=?', (time.time(), alert_id))
         if not result.rowcount:

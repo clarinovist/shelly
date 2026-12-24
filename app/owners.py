@@ -5,7 +5,7 @@ import sqlite3
 import time
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import db, security
@@ -146,7 +146,7 @@ async def save(body: OwnerInput, user=Depends(security.admin)):
 
 
 @router.post('/{owner_id}/test')
-async def test_message(owner_id: int, user=Depends(security.admin)):
+async def test_message(owner_id: int = Path(ge=1, le=2**63-1), user=Depends(security.admin)):
     with db.connect() as c:
         c.execute('BEGIN IMMEDIATE')
         config = db.settings(c)
