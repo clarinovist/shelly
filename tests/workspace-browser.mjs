@@ -4,16 +4,21 @@ const base = process.env.TEST_URL;
 assert.equal(base, 'http://localhost:8097', 'Disposable local server only');
 const browser = await puppeteer.connect({browserURL: 'http://127.0.0.1:9223'});
 const context = await browser.createBrowserContext(), page = await context.newPage();
-const errors = [], external = [], mutations = [];
+const errors = [], external = [], mutations = [], apiLog = [];
+let stub = null;
 page.on('pageerror', e => errors.push(e.message));
 const dialogs = []; page.on('dialog', dialog => { dialogs.push(dialog.type()); dialog.accept(); });
 await page.setRequestInterception(true);
-page.on('request', request => {
+page.on('request', async request => {
   const url = new URL(request.url());
   if (url.protocol === 'data:') return request.continue();
   if (url.origin !== base) { external.push(url.origin); return request.abort(); }
   if (!['GET','HEAD'].includes(request.method())) mutations.push(url.pathname);
   if (url.pathname.endsWith('/test')) return request.abort();
+  const apiPath = url.pathname.split('/shelly/api/')[1];
+  if (apiPath) apiLog.push(apiPath + url.search);
+  const reply = apiPath ? await stub?.(apiPath, url) : null;
+  if (reply) return request.respond(reply);
   request.continue();
 });
 const visible = selector => page.$eval(selector, e => e.checkVisibility());
@@ -52,6 +57,64 @@ async function saveSettings() {
   await click('#save-settings');
   await page.waitForFunction(()=>document.getElementById('settings-feedback').textContent.includes('berhasil'));
   await page.waitForFunction(()=>!document.getElementById('save-settings').disabled);
+}
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const jsonReply = body => ({status:200, contentType:'application/json', body:JSON.stringify(body)});
+const readApi = path => page.evaluate(async p => (await fetch('/shelly/api/'+p)).json(), path);
+// A second meter and a slow dashboard, so a choice can be made while a refresh is still running.
+async function choiceDuringRefresh() {
+  const real = await readApi('dashboard');
+  stub = async (path, url) => {
+    if (path !== 'dashboard') return null;
+    await sleep(400);
+    const id = url.searchParams.get('device') || real.sample.id;
+    return jsonReply({...real, devices:[...real.devices, {id:'meter2', model:'Uji'}], sample:{...real.sample, id}});
+  };
+  await page.click('#refresh'); await page.waitForFunction(()=>!document.getElementById('device-select').disabled);
+  await page.waitForFunction(()=>!document.getElementById('refresh').disabled);
+  apiLog.length = 0;
+  await page.click('#refresh'); await page.click('[data-period="30d"]'); await sleep(1500);
+  assert.ok(apiLog.some(path => path.startsWith('history') && path.includes('period=30d')), 'period chosen during a refresh is applied: '+apiLog);
+  apiLog.length = 0;
+  await page.click('#refresh'); await page.select('#device-select','meter2'); await sleep(1800);
+  assert.equal(await page.$eval('#device-select', e => e.value), 'meter2', 'an old response must not revert the chosen meter');
+  assert.ok(apiLog.some(path => path.startsWith('dashboard') && path.includes('device=meter2')), String(apiLog));
+  // Back to the real meter before the fake second one disappears.
+  await page.select('#device-select','meter1'); await sleep(1200);
+  stub = null;
+}
+async function readableGatewayError() {
+  stub = path => path === 'dashboard' ? {status:502, contentType:'text/html', body:'<html><body>502 Bad Gateway</body></html>'} : null;
+  await page.click('#refresh'); await page.waitForFunction(()=>document.getElementById('global-error').textContent.startsWith('Pembaruan gagal'));
+  const banner = await page.$eval('#global-error', e => e.textContent);
+  assert.ok(banner.includes('HTTP 502') && !banner.includes('Unexpected token'), banner);
+  stub = null;
+}
+async function openDetailSurvivesPoll() {
+  await navigate('production'); await section('production','report');
+  await page.$eval('#production-table .production-row-detail', e => { e.open = true; });
+  const reloaded = page.waitForResponse(r => r.url().includes('/production/report'));
+  await page.click('#refresh'); await reloaded; await sleep(300);
+  assert.equal(await page.$eval('#production-table .production-row-detail', e => e.open), true, 'Detail shift stays open');
+}
+async function failedBotMessagesWarned() {
+  const config = await readApi('production/config');
+  const shown = () => page.$eval('#production-bot-failed', e => e.hidden ? '' : e.textContent);
+  await navigate('overview'); await navigate('production');
+  assert.equal(await shown(), '');
+  stub = path => path === 'production/config' ? jsonReply({...config, outbox_failed:3}) : null;
+  await navigate('overview'); await navigate('production');
+  await page.waitForFunction(()=>!document.getElementById('production-bot-failed').hidden);
+  assert.ok((await shown()).includes('3 pesan bot gagal terkirim'));
+  stub = null;
+}
+async function inventoryRoleSeesReport() {
+  await click('#logout'); await page.waitForSelector('#login-screen:not([hidden])'); await login('inventory-control');
+  apiLog.length = 0;
+  await navigate('production');
+  assert.ok(await page.$$eval('#production-table tr', es => es.length) > 0, 'inventory role gets the shift report');
+  assert.ok(apiLog.some(path => path.startsWith('production/report')));
+  assert.ok(!apiLog.some(path => path.startsWith('dashboard') || path.startsWith('history')), String(apiLog));
 }
 try {
   await page.setViewport({width:1440,height:1000});
@@ -220,6 +283,15 @@ try {
   await navigate('production');
   assert.equal(await page.$$eval('[data-production-admin]',es=>es.every(e=>!e.checkVisibility())),true);
   assert.equal(await page.$('[data-production-edit]'),null);
+  await page.setViewport({width:1440,height:1000,isMobile:false,hasTouch:false});
+  await page.waitForSelector('#app-screen:not([hidden])');
+  await click('#logout'); await page.waitForSelector('#login-screen:not([hidden])'); await login('admin');
+  await navigate('overview');
+  await choiceDuringRefresh();
+  await readableGatewayError();
+  await openDetailSurvivesPoll();
+  await failedBotMessagesWarned();
+  await inventoryRoleSeesReport();
   assert.deepEqual(errors,[]); assert.deepEqual(external,[]);
   assert.ok(!mutations.some(path=>path.endsWith('/test')));
   console.log(JSON.stringify({passed:true,viewports:[320,375,768,1024,1440],errors,external,mutations}));

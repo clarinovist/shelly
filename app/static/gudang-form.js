@@ -10,6 +10,7 @@
   G.createStockForm = config => {
     const {prefix: p, words, outgoing} = config;
     const el = name => $(p + '-' + name);
+    const pending = G.createPendingMarker(p);
     let lines = [emptyLine()];
     let draft = G.newDraft();
     let snapshot = null;
@@ -142,23 +143,30 @@
     }
     async function save() {
       if (draft.saving || !G.canSave()) return;
+      const {key, uncertain: wasUncertain} = draft;
       draft = {...draft, saving: true};
       G.note(el('save-error'));
       renderControls();
+      pending.start();
       const result = await G.submit(draft, config.endpoint, payload(snapshot));
-      draft = result.draft;
+      pending.settle(result, wasUncertain);
+      if (draft.key !== key) return; // form dikosongkan selagi menunggu (sesi berakhir): jawaban draf lama diabaikan
       if (result.error) {
+        draft = result.draft;
         G.note(el('save-error'), result.error.message, 'error');
         renderControls();
         if (!draft.uncertain) await G.refreshState();
         return;
       }
+      // Draf tetap "menyimpan" sampai bukti tampil, agar pintasan stok tidak mengosongkannya.
       const reloaded = await G.refreshState();
+      if (draft.key !== key) return;
+      draft = result.draft;
       renderControls();
       showDone(result.document, reloaded);
     }
     function startWith(id) {
-      if (!draft.uncertain) {
+      if (!draft.uncertain && !draft.saving) {
         reset();
         lines = [{articleId: eligible().some(article => article.id === id) ? String(id) : '', quantity: ''}];
         renderLines();
@@ -189,7 +197,12 @@
     el('back').addEventListener('click', backToForm);
     el('save').addEventListener('click', save);
     el('check-history').addEventListener('click', () => G.go('history'));
-    el('forget').addEventListener('click', () => { reset(); G.go(config.view); });
+    el('forget').addEventListener('click', () => {
+      if (draft.saving) return;
+      pending.clear();
+      reset();
+      G.go(config.view);
+    });
     el('again').addEventListener('click', () => { reset(); focusStage('title'); });
     el('done-history').addEventListener('click', () => G.go('history'));
     G.on(config.openEvent, ({id}) => startWith(id));

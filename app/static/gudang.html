@@ -66,6 +66,7 @@
     </section>
 
     <section id="view-receive" class="view" data-view="receive" aria-labelledby="receive-title" hidden>
+      <div id="receive-pending" class="banner warn" role="alert" hidden><p><strong>Simpanan terakhir belum terkonfirmasi.</strong> Periksa Riwayat sebelum mengirim lagi.</p><div class="banner-actions"><button id="receive-pending-history" type="button">Periksa Riwayat</button><button id="receive-pending-dismiss" type="button">Tutup</button></div></div>
       <div id="receive-form-panel">
         <div class="view-head"><div><p class="eyebrow">BARANG MASUK</p><h1 id="receive-title" data-heading tabindex="-1">Catat bahan baku masuk</h1><p class="support">Stok langsung bertambah setelah disimpan.</p></div></div>
         <form id="receive-form" class="card" novalidate>
@@ -93,6 +94,7 @@
     </section>
 
     <section id="view-ship" class="view" data-view="ship" aria-labelledby="ship-title" hidden>
+      <div id="ship-pending" class="banner warn" role="alert" hidden><p><strong>Simpanan terakhir belum terkonfirmasi.</strong> Periksa Riwayat sebelum mengirim lagi.</p><div class="banner-actions"><button id="ship-pending-history" type="button">Periksa Riwayat</button><button id="ship-pending-dismiss" type="button">Tutup</button></div></div>
       <div id="ship-form-panel">
         <div class="view-head"><div><p class="eyebrow">KIRIM BARANG</p><h1 id="ship-title" data-heading tabindex="-1">Kirim barang jadi</h1><p class="support">Stok langsung berkurang setelah disimpan.</p></div></div>
         <form id="ship-form" class="card" novalidate>
@@ -120,6 +122,7 @@
     </section>
 
     <section id="view-adjust" class="view" data-view="adjust" aria-labelledby="adjust-title" hidden>
+      <div id="adjust-pending" class="banner warn" role="alert" hidden><p><strong>Simpanan terakhir belum terkonfirmasi.</strong> Periksa Riwayat sebelum mengirim lagi.</p><div class="banner-actions"><button id="adjust-pending-history" type="button">Periksa Riwayat</button><button id="adjust-pending-dismiss" type="button">Tutup</button></div></div>
       <div id="adjust-form-panel">
         <div class="view-head"><div><p class="eyebrow">PENYESUAIAN STOK</p><h1 id="adjust-title" data-heading tabindex="-1">Sesuaikan stok</h1><p class="support">Isi hasil hitung fisik dan alasannya. Angka lama tidak ditimpa.</p></div></div>
         <p id="adjust-unavailable" class="banner warn" role="status" hidden><strong>Penyesuaian stok belum disiapkan.</strong> Migrasi penyimpanan harus disetujui admin lebih dulu; barang tetap bisa dilihat dan dikirim.</p>

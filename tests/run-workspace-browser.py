@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory(prefix='shelly-workspace-browser-') as director
     env = dict(os.environ, DATA_DIR=directory, DISABLE_COLLECTOR='true', DISABLE_TELEGRAM_RECEIVER='true',
                ENCRYPTION_KEY=Fernet.generate_key().decode(), COOKIE_SECURE='false', PUBLIC_ORIGIN='http://localhost:8097',
                ADMIN_PASSWORD='isolated-admin-password', VIEWER_PASSWORD='isolated-viewer-password',
+               INVENTORY_CONTROL_PASSWORD='isolated-inventory-control-password',
                TEST_URL='http://localhost:8097')
     os.environ.update(env)
     from app import db, collector

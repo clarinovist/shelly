@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-const state = { user: null, page: 'overview', device: '', period: '24h', paused: false, busy: false, dashboard: null, history: null, powerChart: null, dailyChart: null, settingsLoaded: false, settingsBaseline: null };
+const state = { user: null, page: 'overview', device: '', period: '24h', paused: false, busy: false, dashboard: null, history: null, powerChart: null, dailyChart: null, refreshWanted: false, settingsLoaded: false, settingsBaseline: null };
 const num = (v, digits = 2) => v == null ? '—' : new Intl.NumberFormat('id-ID', { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(v);
 const money = (v) => v == null ? '—' : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(v);
 const date = (ts, options = {}) => ts == null ? '—' : new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', ...options }).format(new Date(ts * 1000));
@@ -14,12 +14,14 @@ function toast(message, error = false) {
 async function api(path, options = {}) {
   const headers = { ...(options.method && options.method !== 'GET' ? { 'Content-Type': 'application/json' } : {}), ...(state.user ? { 'X-CSRF-Token': state.user.csrf } : {}) };
   const response = await fetch('/shelly/api/' + path, { ...options, headers, credentials: 'same-origin', signal: AbortSignal.timeout(25000) });
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 401 && path !== 'login') showLogin();
-    const detail = Array.isArray(data.detail) ? data.detail.map((d) => `${d.loc?.slice(1).join('.') || 'Input'}: ${d.msg}`).join(' · ') : data.detail;
-    throw Object.assign(new Error(detail || 'Permintaan gagal. Coba lagi.'), {status: response.status});
+    const detail = Array.isArray(data?.detail) ? data.detail.map((d) => `${d.loc?.slice(1).join('.') || 'Input'}: ${d.msg}`).join(' · ') : data?.detail;
+    const fallback = response.status >= 500 ? `Server sedang bermasalah (HTTP ${response.status}). Coba lagi sebentar.` : 'Permintaan gagal. Coba lagi.';
+    throw Object.assign(new Error(detail || fallback), {status: response.status});
   }
+  if (data === null) throw new Error('Respons server tidak terbaca.');
   return data;
 }
 function showLogin() {
@@ -364,27 +366,47 @@ function renderMonthly(data) {
     : 'Bulan akan muncul setelah meter mencatat hari pertama.';
   $('monthly-export').href = '/shelly/api/monthly/export?' + qs();
 }
+// Data meter untuk halaman aktif. Jawaban untuk meter/rentang yang sudah diganti tidak digambar.
+async function refreshEnergy(currentPage) {
+  const requested = state.device;
+  const d = await api('dashboard?' + qs());
+  if (!state.user || state.device !== requested) return;
+  renderDashboard(d);
+  const device = state.device, period = state.period;
+  const isStale = () => !state.user || state.device !== device || state.period !== period;
+  if (currentPage === 'overview') {
+    const history = await api('history?' + qs({ period }));
+    if (!isStale()) renderPower(history);
+  }
+  if (currentPage === 'history') {
+    const history = await api('history?' + qs({ period: '30d', production: 'true' }));
+    if (isStale()) return;
+    renderHistory(history);
+    const monthly = await api('monthly?' + qs());
+    if (!isStale()) renderMonthly(monthly);
+  }
+  if (currentPage === 'alerts') await window.alertsPage?.refresh();
+  if (currentPage === 'production') await window.productionPage?.refresh();
+}
 async function refresh() {
-  if (!state.user || state.busy) return;
-  state.busy = true; $('refresh').disabled = true;
+  if (!state.user) return;
+  // Permintaan saat masih memuat dicatat, lalu dijalankan sesudahnya.
+  if (state.busy) { state.refreshWanted = true; return; }
+  state.busy = true; state.refreshWanted = false; $('refresh').disabled = true;
   const currentPage = state.page;
   try {
     if (currentPage === 'inventory') await window.productionWorkflow?.refresh();
-    if (!state.user || state.user.role === 'inventory') return;
-    if (currentPage === 'thermo') { $('global-error').hidden = true; await window.thermoPage?.refresh(); return; }
-    const d = await api('dashboard?' + qs());
     if (!state.user) return;
-    renderDashboard(d);
-    if (currentPage === 'overview') renderPower(await api('history?' + qs({ period: state.period })));
-    if (currentPage === 'history') { renderHistory(await api('history?' + qs({ period: '30d', production: 'true' }))); renderMonthly(await api('monthly?' + qs())); }
-    if (currentPage === 'alerts') await window.alertsPage?.refresh();
-    if (currentPage === 'production') await window.productionPage?.refresh();
+    // Inventory Control tidak boleh membaca dashboard/monitoring, tetapi laporan produksinya tetap dimuat.
+    if (state.user.role === 'inventory') { if (currentPage === 'production') await window.productionPage?.refresh(); return; }
+    if (currentPage === 'thermo') { $('global-error').hidden = true; await window.thermoPage?.refresh(); return; }
+    await refreshEnergy(currentPage);
   } catch (e) {
     $('global-error').textContent = 'Pembaruan gagal: ' + e.message + ' Data sebelumnya mungkin tidak terkini.';
     $('global-error').hidden = false;
   } finally {
     state.busy = false; $('refresh').disabled = false;
-    if (currentPage !== state.page && state.user) refresh();
+    if (state.user && (state.refreshWanted || currentPage !== state.page)) refresh();
   }
 }
 function updateTariffFields() {
@@ -550,5 +572,6 @@ $('password-form').addEventListener('submit', async (e) => {
     e.target.reset(); toast('Kata sandi diperbarui. Sesi akun tujuan telah dikeluarkan.'); if (result.logout) showLogin();
   } catch (error) { $('password-feedback').textContent = error.message; toast(error.message, true); } finally { button.disabled = false; }
 });
-setInterval(() => { if (!document.hidden && !state.paused) refresh(); }, 30000);
+// Tick yang jatuh saat masih memuat dilewati; hanya permintaan pengguna yang diantrekan.
+setInterval(() => { if (!document.hidden && !state.paused && !state.busy) refresh(); }, 30000);
 (async () => { try { await showApp(await api('me')); } catch { showLogin(); } })();

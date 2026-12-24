@@ -45,6 +45,7 @@
     $('bottom-nav').hidden = false;
     $('logout').hidden = false;
     document.body.classList.add('has-nav');
+    G.emit('enter');
     await G.refreshState();
     G.go('stock');
     renderBanners();

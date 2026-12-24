@@ -29,6 +29,7 @@
     <section class="shift-bar" aria-live="polite"><div><span class="eyebrow">PERIODE DIPILIH</span><strong id="kiosk-shift">Memuat…</strong></div><div id="kiosk-period-choice" class="shift-choice" hidden><span class="eyebrow">PILIH PERIODE</span><div id="kiosk-periods" role="group" aria-label="Periode pencatatan produksi"></div></div><div><span class="eyebrow">TOTAL PERIODE</span><strong id="kiosk-total">— kg</strong></div></section>
     <p id="kiosk-late-warning" class="channel-warning late-warning" role="status" hidden><strong>Input terlambat.</strong> Data akan dicatat ke shift sebelumnya yang sudah selesai. Gunakan hanya untuk hasil shift tersebut.</p>
     <p class="channel-warning"><strong>Kiosk adalah jalur utama.</strong> Jangan catat hasil fisik yang sama lagi melalui Telegram. Telegram hanya untuk cadangan saat kiosk tidak dapat digunakan.</p>
+    <p id="kiosk-period-notice" class="channel-warning late-warning" role="alert" hidden><strong>Periode berubah.</strong> Shift yang dipilih sebelumnya sudah tidak tersedia; periksa periode sebelum menyimpan.</p>
     <p id="kiosk-state-error" class="error banner-error" role="alert" hidden></p>
 
     <section id="kiosk-entry" class="kiosk-grid">
@@ -81,6 +82,7 @@
 
     <section id="kiosk-success" class="kiosk-card success-card" tabindex="-1" hidden>
       <span class="success-mark" aria-hidden="true">✓</span><p class="eyebrow">BERHASIL TERSIMPAN</p><h1 id="success-title"></h1><p id="success-detail"></p>
+      <p id="success-note" class="review-warning" role="status" hidden></p>
       <button id="kiosk-next" class="primary" type="button">Input berikutnya</button>
     </section>
   </div>

@@ -4,6 +4,7 @@
   const G = window.Gudang, $ = G.$, esc = G.esc;
   const MIN_REASON = 5, MAX_REASON = 500;
   const KIND_GROUPS = [['product', 'Barang Jadi'], ['material', 'Bahan Baku'], ['afal', 'Afal']];
+  const pending = G.createPendingMarker('adjust');
   let draft = G.newDraft();
   let snapshot = null;
   let stage = 'form';
@@ -117,12 +118,16 @@
   }
   async function save() {
     if (draft.saving || !G.canSave()) return;
+    const {key, uncertain: wasUncertain} = draft;
     draft = {...draft, saving: true};
     G.note($('adjust-save-error'));
     renderControls();
+    pending.start();
     const result = await G.submit(draft, 'adjustments', payload(snapshot));
-    draft = result.draft;
+    pending.settle(result, wasUncertain);
+    if (draft.key !== key) return; // form dikosongkan selagi menunggu (sesi berakhir): jawaban draf lama diabaikan
     if (result.error) {
+      draft = result.draft;
       if (draft.uncertain) {
         G.note($('adjust-save-error'), result.error.message, 'error');
         renderControls();
@@ -136,12 +141,15 @@
       $('adjust-review').focus({preventScroll: true});
       return;
     }
+    // Draf tetap "menyimpan" sampai bukti tampil, agar pintasan stok tidak mengosongkannya.
     const reloaded = await G.refreshState();
+    if (draft.key !== key) return;
+    draft = result.draft;
     renderControls();
     showDone(result.document, reloaded);
   }
   function startWith(id) {
-    if (!draft.uncertain) {
+    if (!draft.uncertain && !draft.saving) {
       reset();
       if (adjustable().some(article => article.id === id)) $('adjust-article').value = String(id);
       renderDelta();
@@ -155,7 +163,12 @@
   $('adjust-back').addEventListener('click', backToForm);
   $('adjust-save').addEventListener('click', save);
   $('adjust-check-history').addEventListener('click', () => G.go('history'));
-  $('adjust-forget').addEventListener('click', () => { reset(); G.go('adjust'); });
+  $('adjust-forget').addEventListener('click', () => {
+    if (draft.saving) return;
+    pending.clear();
+    reset();
+    G.go('adjust');
+  });
   $('adjust-again').addEventListener('click', () => { reset(); $('adjust-title').focus({preventScroll: true}); });
   $('adjust-done-history').addEventListener('click', () => G.go('history'));
   G.on('adjust-for', ({id}) => startWith(id));

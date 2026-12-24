@@ -168,7 +168,7 @@
       $('production-unit-cost').textContent = money(s.rp_per_kg);
       $('production-intensity').textContent = num(s.kwh_per_kg, 4);
       $('production-productivity').textContent = num(s.kg_per_kwh, 3);
-      $('production-table').innerHTML = rows.length ? rows.map(r => {
+      replaceReportRows(rows.length ? rows.map(r => {
         const quality = r.energy_issue === 'mixed_meters' ? 'Meter berbeda · listrik tidak digabung' : r.in_progress ? 'Shift berjalan · hasil sementara' : !r.finished ? 'Shift belum dimulai' : !r.complete ? `Energi parsial (${num(r.covered_seconds/(r.end-r.start)*100,1)}%)` : r.estimated_seconds ? 'Alokasi estimasi' : 'Energi lengkap';
         const label = periodLabel(r);
         const canAdd = r.can_input;
@@ -176,8 +176,8 @@
         const actions = canWrite() ? `<td class="production-row-actions" data-label="Aksi">${canAdd ? `<button type="button" class="button" aria-label="Tambah input ${label} WIB" data-production-edit="${r.start}">Tambah input</button>` : ''}${hasHistory ? '<button type="button" class="text-button" data-section-target="production:history">Riwayat input</button>' : canAdd ? '' : '—'}</td>` : '';
         const historical = r.historical ? '<br><button type="button" class="badge neutral production-historical-link" data-historical-help>Rekap historis</button>' : '';
         const secondary = `<details class="production-row-detail"><summary>Detail shift</summary><p>Produktivitas: ${num(r.kg_per_kwh,3)} kg/kWh</p><p>Pelapor awal: ${window.productionReporter.cell(r.reported_by)}</p></details>`;
-        return `<tr><th scope="row">${label}${historical}</th><td data-label="Produk jadi">${r.status === 'cancelled' ? 'Dibatalkan' : r.kg == null ? (r.can_input ? 'Belum dilaporkan' : 'Dicatat per shift') : num(r.kg,3)+' kg'}${r.entry_count ? `<details class="production-item-cell"><summary>${r.entry_count} input aktif</summary>${esc(window.productionItems.itemText(r.items))}</details>` : ''}</td><td class="production-identity" data-label="Operator">${esc(r.operator_name || (r.version ? 'Belum tercatat (laporan lama)' : '—'))}</td><td data-label="kWh pabrik">${num(r.kwh,3)}</td><td data-label="Biaya listrik">${money(r.cost)}</td><td data-label="Rp/kg listrik">${money(r.rp_per_kg)}</td><td data-label="kWh/kg">${num(r.kwh_per_kg,4)}</td><td class="production-quality" data-label="Kualitas"><span class="badge ${r.complete?'neutral':'warning'}">${quality}</span>${secondary}</td>${actions}</tr>`;
-      }).join('') : `<tr><td colspan="${canWrite() ? 9 : 8}" class="empty-state"><div class="empty-state-body"><strong>Belum ada shift untuk tanggal ini</strong>${esc(emptyShiftMessage())}${isAdmin() ? '<br><button type="button" class="button" data-section-target="production:manage" data-open-disclosure="production-shift-settings">Atur jadwal shift →</button>' : ''}</div></td></tr>`;
+        return `<tr data-start="${r.start}"><th scope="row">${label}${historical}</th><td data-label="Produk jadi">${r.status === 'cancelled' ? 'Dibatalkan' : r.kg == null ? (r.can_input ? 'Belum dilaporkan' : 'Dicatat per shift') : num(r.kg,3)+' kg'}${r.entry_count ? `<details class="production-item-cell"><summary>${r.entry_count} input aktif</summary>${esc(window.productionItems.itemText(r.items))}</details>` : ''}</td><td class="production-identity" data-label="Operator">${esc(r.operator_name || (r.version ? 'Belum tercatat (laporan lama)' : '—'))}</td><td data-label="kWh pabrik">${num(r.kwh,3)}</td><td data-label="Biaya listrik">${money(r.cost)}</td><td data-label="Rp/kg listrik">${money(r.rp_per_kg)}</td><td data-label="kWh/kg">${num(r.kwh_per_kg,4)}</td><td class="production-quality" data-label="Kualitas"><span class="badge ${r.complete?'neutral':'warning'}">${quality}</span>${secondary}</td>${actions}</tr>`;
+      }).join('') : `<tr><td colspan="${canWrite() ? 9 : 8}" class="empty-state"><div class="empty-state-body"><strong>Belum ada shift untuk tanggal ini</strong>${esc(emptyShiftMessage())}${isAdmin() ? '<br><button type="button" class="button" data-section-target="production:manage" data-open-disclosure="production-shift-settings">Atur jadwal shift →</button>' : ''}</div></td></tr>`);
       updateTableHint();
       renderEntryContext();
       $('production-export').href = '/shelly/api/production/export?' + reportQuery(data.day);
@@ -185,6 +185,14 @@
     } catch(e) {
       if (isCurrentReport(request, user)) $('production-error').textContent = e.message;
     }
+  }
+  // Muat ulang 30 detik tidak boleh menutup rincian yang sedang dibuka.
+  const detailKey = el => `${el.closest('tr')?.dataset.start}:${el.className}`;
+  function replaceReportRows(html) {
+    const table = $('production-table');
+    const opened = new Set(Array.from(table.querySelectorAll('details[open]'), detailKey));
+    table.innerHTML = html;
+    table.querySelectorAll('details').forEach(el => { if (opened.has(detailKey(el))) el.open = true; });
   }
   function isCurrentReport(request, user) {
     return request === reportRequest && state.user === user;
@@ -203,6 +211,11 @@
       + workers.filter(w => w.active).map(w => `<option value="${w.id}">${esc(w.name)} · #${w.id}</option>`).join('');
     input.value = selected;
   }
+  function renderBotFailures(count) {
+    const warning = $('production-bot-failed');
+    warning.textContent = count > 0 ? `${count} pesan bot gagal terkirim dalam 7 hari terakhir. Periksa Riwayat sebelum mengetik ulang input.` : '';
+    warning.hidden = !warning.textContent;
+  }
   async function loadConfig() {
     const requestedUser = state.user;
     const d = await api('production/config');
@@ -219,6 +232,7 @@
     $('production-device').value=d.device;
     $('production-receiver-enabled').checked=!!d.enabled;
     $('production-bot-status').textContent = !d.token_configured ? 'Bot token belum diisi di Pengaturan. Penerimaan Telegram belum aktif.' : !d.enabled ? 'Penerima nonaktif. Daftarkan operator dan akun pelapor, lalu aktifkan bila siap.' : d.error || `Penerima aktif. Koneksi terakhir: ${date(d.last_success)} WIB.`;
+    renderBotFailures(d.outbox_failed || 0);
     reporterTable.set(reporters);
   }
   window.productionPage = {
@@ -242,7 +256,7 @@
       $('production-inventory-link').disabled=true;
       owner=''; rows=[]; workers=[]; reporters=[]; version=0; displayedDay=''; entryRows=[]; entryDay=''; ++entryRequest; $('production-shift-form').reset(); scheduleTable.reset(); $('production-shift-current').textContent=''; $('production-shift-editor').open=false; $('production-shift-feedback').textContent=''; $('production-shift-settings').open=false; scheduleRevision=0;
       window.productionItems.reset();
-      resetEntry(); $('production-table').textContent=''; $('production-historical-note').textContent=''; $('production-historical-help').hidden=true; $('production-historical-help').open=false; $('production-historical-warning').hidden=true; $('production-historical-warning').textContent='';
+      renderBotFailures(0); resetEntry(); $('production-table').textContent=''; $('production-historical-note').textContent=''; $('production-historical-help').hidden=true; $('production-historical-help').open=false; $('production-historical-warning').hidden=true; $('production-historical-warning').textContent='';
       resetWorkerForm(); resetReporterForm(); workerEditor.close(false); reporterEditor.close(false);
       workerTable.reset(); reporterTable.reset();
       $('production-worker-feedback').textContent=''; $('production-reporter-feedback').textContent='';

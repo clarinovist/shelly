@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   const view = { period: '24h', device: '', chart: null };
+  let requestSerial = 0;
   const degrees = (v) => v == null ? '—' : num(v, 1);
   const age = (seconds) => seconds == null ? 'belum ada data' : seconds < 90 ? `${Math.round(seconds)} detik lalu` : seconds < 5400 ? `${Math.round(seconds / 60)} menit lalu` : date(Date.now() / 1000 - seconds);
 
@@ -95,14 +96,16 @@
   function hideToken() { $('thermo-token-value').value = ''; $('thermo-token').hidden = true; }
 
   async function refresh() {
+    // Only the newest request may draw: a slow 7-day answer must not replace a later 24-hour one.
+    const serial = ++requestSerial, isLatest = () => serial === requestSerial;
     const admin = state.user?.role === 'admin';
     $('thermo-admin').hidden = !admin;
     const dashboard = await api('thermo/dashboard');
-    if (state.page !== 'thermo') return;
+    if (state.page !== 'thermo' || !isLatest()) return;
     renderDashboard(dashboard);
     const requests = [];
-    if (view.device) requests.push(api(`thermo/history?period=${view.period}&device=${encodeURIComponent(view.device)}`).then(renderChart));
-    if (admin) requests.push(api('thermo/devices').then((r) => renderAdminList(r.devices)));
+    if (view.device) requests.push(api(`thermo/history?period=${view.period}&device=${encodeURIComponent(view.device)}`).then((history) => { if (isLatest()) renderChart(history); }));
+    if (admin) requests.push(api('thermo/devices').then((r) => { if (isLatest()) renderAdminList(r.devices); }));
     await Promise.all(requests);
   }
 

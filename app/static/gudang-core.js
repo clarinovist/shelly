@@ -113,6 +113,32 @@
       return {draft: {...draft, saving: false, uncertain}, error: uncertain ? Object.assign(new Error(UNCERTAIN_MESSAGE), {status: error.status}) : error};
     }
   };
+  // Penanda "simpanan belum terkonfirmasi" bertahan saat muat ulang atau sesi habis; isinya hanya waktu mulai.
+  const PENDING_PREFIX = 'gudang-pending-';
+  const UNRELATED_STATUSES = [401, 403, 503]; // pada percobaan ulang tidak menjelaskan nasib percobaan pertama
+  const withStorage = action => {
+    try { return action(window.localStorage); } catch { return null; /* penyimpanan dinonaktifkan: tanpa penanda */ }
+  };
+  G.createPendingMarker = form => {
+    const key = PENDING_PREFIX + form;
+    const banner = () => G.$(form + '-pending');
+    const clear = () => {
+      withStorage(store => store.removeItem(key));
+      banner().hidden = true;
+    };
+    G.on('enter', () => { banner().hidden = !withStorage(store => store.getItem(key)); });
+    G.on('reset', () => { banner().hidden = true; });
+    G.$(form + '-pending-dismiss').addEventListener('click', clear);
+    G.$(form + '-pending-history').addEventListener('click', () => G.go('history'));
+    return {
+      clear,
+      start: () => { withStorage(store => store.setItem(key, String(Date.now()))); },
+      settle: ({draft, error}, wasUncertain) => {
+        if (draft.uncertain || (wasUncertain && error && UNRELATED_STATUSES.includes(error.status))) return;
+        clear();
+      },
+    };
+  };
   G.renderSaveControls = ({draft, save, back, uncertain, label}) => {
     save.disabled = draft.saving || !G.canSave();
     save.textContent = draft.saving ? 'Menyimpan…' : draft.uncertain ? 'Coba simpan kembali' : label;

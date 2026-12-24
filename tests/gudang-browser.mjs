@@ -7,7 +7,7 @@ const MOBILE={width:375,height:812,isMobile:true,hasTouch:true};
 const VIEWPORTS=[[320,700,true],[375,812,true],[768,1000,false],[1024,768,false]];
 const XSS='<img src=x onerror="window.__xss=1">';
 const browser=await puppeteer.launch({executablePath:(process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),headless:true});
-const page=await browser.newPage(),errors=[],external=[],httpNoise=[];let lose=null,override=null;
+const page=await browser.newPage(),errors=[],external=[],httpNoise=[];let lose=null,override=null,hold=null;
 page.on('pageerror',error=>errors.push(error.message));
 page.on('console',message=>{
  if(message.type()!=='error')return;
@@ -21,6 +21,7 @@ page.on('request',async request=>{
  if(lose&&request.method()==='POST'&&url.pathname.endsWith('/gudang/'+lose)){
   lose=null;const saved=await fetch(request.url(),{method:'POST',headers:request.headers(),body:request.postData()});assert.equal(saved.status,200);return request.abort('failed');
  }
+ if(hold&&request.method()==='POST'&&url.pathname.endsWith('/gudang/'+hold.kind)){const{gate}=hold;hold=null;await gate;return request.continue();}
  if(override&&request.method()==='GET'&&url.pathname.endsWith('/gudang/state')){
   const real=await (await fetch(request.url(),{headers:request.headers()})).json();
   return request.respond({status:200,contentType:'application/json',body:JSON.stringify({...real,...override})});
@@ -51,6 +52,47 @@ for(const node of document.querySelectorAll('.nav-inner button')){const label=no
 async function expectClean(label){const report=await audit();assert.equal(report.overflow,false,label+' horizontal overflow');assert.deepEqual(report.bad,[],label+' controls: '+JSON.stringify(report.bad));}
 
 const summary={};
+// Simpanan ditahan di jaringan agar pengguna sempat pindah layar di tengahnya.
+function holdSave(kind){let release;hold={kind,gate:new Promise(resolve=>{release=resolve;})};return release;}
+const marker=form=>page.evaluate(key=>localStorage.getItem(key),'gudang-pending-'+form);
+async function shipReview(article,quantity){
+ await nav('ship');if(await shown('#ship-done'))await click('#ship-again');
+ await choose('#ship-article-0',article);await set('#ship-qty-0',quantity);await click('#ship-review');await waitShown('#ship-review-panel');
+}
+// Item 14: pintasan dari layar Stok tidak boleh mengosongkan form yang sedang menyimpan.
+async function shortcutDuringSave(ids){
+ let before=(await history('shipment')).total;
+ await shipReview(ids['FIN-A'],'0,25');let release=holdSave('shipments');await click('#ship-save');await waitText('#ship-save','Menyimpan');
+ await nav('stock');await click('.stock-row[data-article="'+ids['FIN-A']+'"]');await click('#movement-ship');
+ assert.ok(await shown('#ship-review-panel'),'kirim form was reset while saving');assert.equal(await text('#ship-save'),'Menyimpan…');
+ release();await waitShown('#ship-done');await shipReview(ids['FIN-A'],'0,5');await click('#ship-save');await waitShown('#ship-done');
+ assert.equal((await history('shipment')).total,before+2,'the second shipment must not reuse the first key');
+ before=(await history('adjustment')).total;
+ await nav('adjust');if(await shown('#adjust-done'))await click('#adjust-again');
+ await choose('#adjust-article',ids['RAW-1']);await set('#adjust-counted','21');await set('#adjust-reason','Uji simpan tertunda');await click('#adjust-review');await waitShown('#adjust-review-panel');
+ release=holdSave('adjustments');await click('#adjust-save');await waitText('#adjust-save','Menyimpan');
+ await nav('stock');await click('.stock-row[data-article="'+ids['RAW-1']+'"]');await click('#movement-adjust');
+ assert.ok(await shown('#adjust-review-panel'),'adjust form was reset while saving');
+ release();await waitShown('#adjust-done');assert.equal((await history('adjustment')).total,before+1);
+}
+// Item 15: penanda simpanan belum terkonfirmasi bertahan saat muat ulang dan sesi habis.
+async function pendingMarkerSurvives(ids){
+ await shipReview(ids['FIN-A'],'0,1');await click('#ship-save');await waitShown('#ship-done');assert.equal(await marker('ship'),null,'success clears the marker');
+ await shipReview(ids['FIN-A'],'0,1');lose='shipments';await click('#ship-save');await waitText('#ship-save-error','Periksa Riwayat');
+ assert.match(await marker('ship'),/^\d+$/,'marker holds only a timestamp');
+ await page.reload({waitUntil:'networkidle0'});await waitShown('#app');await nav('ship');await waitShown('#ship-pending');
+ assert.ok((await text('#ship-pending')).includes('belum terkonfirmasi')&&(await text('#ship-pending')).includes('Riwayat'));
+ assert.ok(!(await shown('#receive-pending'))&&!(await shown('#adjust-pending')));
+ await click('#ship-pending-dismiss');assert.ok(!(await shown('#ship-pending')));assert.equal(await marker('ship'),null);
+ await shipReview(ids['FIN-A'],'0,1');lose='shipments';await click('#ship-save');await waitText('#ship-save-error','Periksa Riwayat');
+ await page.deleteCookie(...await page.cookies(base+'/shelly/api/gudang/me'));await click('#ship-save');await waitShown('#login-view');
+ assert.match(await marker('ship'),/^\d+$/,'a 401 on retry says nothing about the first attempt');
+ await set('#login-username','admin-gudang');await set('#login-password','isolated-gudang-password');await click('#login-form button[type="submit"]');
+ await waitShown('#app');await nav('ship');await waitShown('#ship-pending');await click('#ship-pending-dismiss');
+ await shipReview(ids['FIN-B'],'1');assert.equal((await call('POST','shipments',{request_key:'gudang:'+hex(),lines:[{article_id:ids['FIN-B'],quantity:'1'}]})).status,200);
+ await click('#ship-save');await page.waitForFunction(()=>document.getElementById('ship-save-error').textContent.length>0);
+ assert.equal(await marker('ship'),null,'a definite rejection clears the marker');await click('#ship-back');
+}
 try{
  // 1. Login: akun lain ditolak, admin-gudang masuk.
  await page.setViewport(MOBILE);await page.goto(base+'/shelly/gudang/',{waitUntil:'networkidle0'});
@@ -230,7 +272,7 @@ try{
  assert.deepEqual(sizes,[[192,192],[512,512],[512,512],[180,180]]);
  await page.evaluate(async()=>{await navigator.serviceWorker.ready;});await page.reload({waitUntil:'networkidle0'});
  const worker=await page.evaluate(async()=>{const keys=await caches.keys();const cache=await caches.open(keys[0]);const entries=(await cache.keys()).map(request=>new URL(request.url).pathname);const registration=await navigator.serviceWorker.getRegistration();return{controlled:Boolean(navigator.serviceWorker.controller),scope:new URL(registration.scope).pathname,script:new URL(registration.active.scriptURL).pathname,keys,entries};});
- assert.equal(worker.controlled,true);assert.equal(worker.scope,'/shelly/gudang/');assert.equal(worker.script,'/shelly/gudang/sw.js');assert.deepEqual(worker.keys,['gudang-shell-v2']);
+ assert.equal(worker.controlled,true);assert.equal(worker.scope,'/shelly/gudang/');assert.equal(worker.script,'/shelly/gudang/sw.js');assert.deepEqual(worker.keys,['gudang-shell-v3']);
  assert.ok(worker.entries.includes('/shelly/gudang/')&&worker.entries.includes('/shelly/static/gudang.js')&&worker.entries.includes('/shelly/static/gudang-form.js')&&worker.entries.includes('/shelly/static/gudang-receive.js')&&worker.entries.length>=15);assert.ok(worker.entries.every(path=>!path.startsWith('/shelly/api/')));
  await page.setOfflineMode(true);await page.reload({waitUntil:'domcontentloaded'});await waitShown('#login-view');assert.equal(await page.title(),'Masuk — Gudang Shelly');await waitText('#network-label','Offline');assert.ok((await text('#login-error')).includes('Tidak dapat terhubung'));
  await page.setOfflineMode(false);await page.reload({waitUntil:'networkidle0'});await waitShown('#app');
@@ -251,6 +293,11 @@ try{
   await page.setViewport({width,height,isMobile:touch,hasTouch:touch});await page.goto(base+'/shelly/gudang/',{waitUntil:'networkidle0'});await waitShown('#view-stock');await waitShown('.stock-row');await pause(300);
   await page.screenshot({path:SHOTS+name});
  }
+
+ // 17b. Simpan tertunda + pintasan stok, lalu penanda simpanan belum terkonfirmasi.
+ await page.setViewport(MOBILE);await page.goto(base+'/shelly/gudang/',{waitUntil:'networkidle0'});await waitShown('#app');
+ await shortcutDuringSave(ids);summary.noResetWhileSaving=true;
+ await pendingMarkerSurvives(ids);summary.pendingMarker=true;
 
  // 18. Keluar: API kembali 401.
  await page.setViewport(MOBILE);await page.goto(base+'/shelly/gudang/',{waitUntil:'networkidle0'});await waitShown('#app');await click('#logout');await waitShown('#login-view');

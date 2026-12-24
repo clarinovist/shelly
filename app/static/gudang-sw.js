@@ -1,8 +1,9 @@
 'use strict';
 // Service worker Aplikasi Gudang (scope /shelly/gudang/): hanya app shell. Data dan sesi (/shelly/api/) tidak pernah dicegat.
-const CACHE_VERSION = 'gudang-shell-v2';
+const CACHE_VERSION = 'gudang-shell-v3';
 const CACHE_PREFIX = 'gudang-shell-';
 const API_PREFIX = '/shelly/api/';
+const GATEWAY_STATUSES = [502, 503, 504]; // server sedang dimulai ulang
 const SHELL_PATHS = [
   '/shelly/gudang/',
   '/shelly/gudang/manifest.webmanifest',
@@ -39,15 +40,19 @@ async function dropOldCaches() {
 
 async function networkFirst(request) {
   const key = new URL(request.url).pathname;
+  const fromCache = () => caches.match(key, {cacheName: CACHE_VERSION});
   try {
     const response = await fetch(request);
     if (response.ok) {
       const cache = await caches.open(CACHE_VERSION);
       await cache.put(key, response.clone());
+      return response;
     }
+    // Berlaku juga untuk aset shell: halaman dari cache tanpa CSS/JS tidak bisa dipakai.
+    if (GATEWAY_STATUSES.includes(response.status)) return (await fromCache()) || response;
     return response;
   } catch (error) {
-    const cached = await caches.match(key, {cacheName: CACHE_VERSION});
+    const cached = await fromCache();
     if (cached) return cached;
     throw error;
   }
