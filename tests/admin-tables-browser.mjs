@@ -12,6 +12,26 @@ page.on('request',r=>{
  if(!['GET','HEAD'].includes(r.method())&&!/\/api\/(login|logout)$/.test(u.pathname))mutations.push(u.pathname);
  r.continue();
 });
+// Event terakhir dicatat agar kegagalan di CI membedakan "ketukan tidak menjadi klik" dari "klik diabaikan aplikasi".
+await page.evaluateOnNewDocument(()=>{
+ window.__events=[];
+ for(const name of ['touchstart','touchend','touchcancel','pointercancel','click','scrollend'])document.addEventListener(name,event=>{
+  const target=event.target,label=target.closest?.('[data-page]')?.dataset.page||target.id||target.className||target.nodeName;
+  window.__events=[...window.__events,`${Math.round(performance.now())} ${name} ${label}`].slice(-12);
+ },true);
+});
+// Guliran sentuh berlanjut sesudah jari diangkat; tunggu posisinya diam sebelum mengetuk lagi.
+async function waitScrollSettled(selector){
+ await page.$eval(selector,element=>new Promise((resolve,reject)=>{
+  const started=performance.now();let last=element.scrollLeft,since=started;
+  const check=()=>{const now=performance.now();
+   if(element.scrollLeft!==last){last=element.scrollLeft;since=now;}
+   if(now-since>=250)return resolve();
+   if(now-started>5000)return reject(new Error('Guliran tidak berhenti'));
+   requestAnimationFrame(check);};
+  check();
+ }));
+}
 async function click(selector){
  await page.$eval(selector,e=>e.scrollIntoView({block:'center',inline:'center'}));
  const p=await page.$eval(selector,e=>{const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,h=document.elementFromPoint(x,y);return{x,y,h:r.height,hit:e===h||e.contains(h)};});
@@ -23,7 +43,7 @@ async function waitVisible(selector){
  try{await page.waitForSelector(selector,{visible:true,timeout:10000});}
  catch(error){
   const state=await page.evaluate(s=>{const b=document.querySelector(s);return{width:innerWidth,openPages:[...document.querySelectorAll('[id^="page-"]')].filter(p=>!p.hidden).map(p=>p.id),
-   button:b&&{hidden:b.hidden,display:getComputedStyle(b).display,hiddenAncestor:b.parentElement.closest('[hidden]')?.id||null}};},selector);
+   button:b&&{hidden:b.hidden,display:getComputedStyle(b).display,hiddenAncestor:b.parentElement.closest('[hidden]')?.id||null},events:window.__events};},selector);
   throw new Error(selector+' tidak tampil: '+JSON.stringify(state));
  }
 }
@@ -100,6 +120,7 @@ try{
     for(let i=1;i<=6;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:box.x-i*15,y:box.y}]});await new Promise(r=>setTimeout(r,20));}
     await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await cdp.detach();
     await page.waitForFunction(s=>document.querySelector(s).scrollLeft>0,{},region);
+    await waitScrollSettled(region);
    }
   }
   await owners();await click('#owners-list-clear');await count('owners-list',10);
