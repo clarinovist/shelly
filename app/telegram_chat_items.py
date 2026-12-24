@@ -172,7 +172,7 @@ def history_view(c, bot, user_id, now, action=''):
             if not index.isdigit() or not deadline.isdigit(): raise ValueError()
             offset=int(index);expires=int(deadline)
             expected=_history_button(bot,user_id,end_day,offset,expires)
-            if not hmac.compare_digest(action,expected) or not 0<=offset<=100000 or not now<expires<=now+900: raise ValueError()
+            if not hmac.compare_digest(action.encode(),expected.encode()) or not 0<=offset<=100000 or not now<expires<=now+900: raise ValueError()
             day=datetime.strptime(end_day,'%Y%m%d').date()
         except (ValueError,OverflowError):
             raise production.ProductionError(ui.STALE_BUTTON)

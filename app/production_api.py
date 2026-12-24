@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import db, production, production_shifts as shifts, production_items as items, production_catalog, security, production_entries as entries, listing
+from . import db, production, production_shifts as shifts, production_items as items, production_catalog, security, production_entries as entries, listing, telegram_production
 from typing import Literal
 from .energy import TZ
 
@@ -68,7 +68,7 @@ def report(day: date | None = None, days: int = Query(1, ge=1, le=31), user=Depe
 
 
 @router.get('/audit')
-def audit(start: int, user=Depends(security.operations_writer), limit: int | None = Query(None, ge=1, le=100),
+def audit(start: int = Query(ge=0, le=2**63-1), user=Depends(security.operations_writer), limit: int | None = Query(None, ge=1, le=100),
           offset: int = Query(0, ge=0, le=100000)):
     with db.connect() as c:
         if limit is not None:
@@ -245,6 +245,7 @@ def config(user=Depends(security.operations_writer)):
                 'devices': [dict(r) for r in c.execute('SELECT id,model FROM devices ORDER BY id')],
                 'token_configured': bool(db.settings(c)['telegram_token_encrypted']),
                 'last_success': state.get('production_bot_success'), 'error': state.get('production_bot_error'),
+                'outbox_failed': telegram_production.failed_reply_count(c, time.time()),
                 'menu_last_success': state.get('telegram_menu_success'), 'menu_error': state.get('telegram_menu_error')}
 
 

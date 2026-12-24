@@ -9,6 +9,7 @@ import json
 import logging
 import math
 import secrets
+import sqlite3
 import time
 from datetime import datetime, timedelta
 
@@ -34,6 +35,25 @@ HELP = ('Laporan produksi pelet jadi baik.\n'
         'Anda tidak perlu memilih operator setiap laporan. '
         'Koreksi laporan tersimpan melalui admin di dashboard.')
 DATE_PROMPT = ui.DATE_PROMPT
+# Replies per user per window. Operators may exceed the normal limit to save or cancel.
+RATE_WINDOW_SECONDS = 60
+OPERATOR_REPLY_LIMIT = 30
+OPERATOR_PRIORITY_LIMIT = 60
+GUEST_REPLY_LIMIT = 6
+THROTTLE_NOTICE = 'Terlalu cepat. Tunggu sebentar lalu ulangi langkah terakhir.'
+# Telegram may pick a random (lower) update_id after a week without updates.
+CURSOR_STALE_SECONDS = 6 * 86400
+SEND_ATTEMPTS = 8
+CALLBACK_ATTEMPTS = 2  # Telegram expires callback queries quickly.
+DROPPED_ATTEMPTS = 5  # Given-up rows; release tooling counts attempts<5 as pending.
+BLOCKED_ERROR = 'Pesan diblokir: akses, kebijakan tampilan, atau kedaluwarsa.'  # Never send.
+FAILED_ERROR = 'Telegram menolak pesan atau jaringan bermasalah.'
+RETRY_BASE_SECONDS = 60
+MAX_RETRY_AFTER_SECONDS = 3600
+MESSAGE_LIFETIME_SECONDS = 86400
+FAILED_REPORT_SECONDS = 7 * 86400
+SEND_PACE_SECONDS = 1.05
+PAYLOAD_METHOD = "CASE WHEN json_valid(payload) THEN json_extract(payload,'$.method') END"
 
 
 def help_message(c, user_id, role):
@@ -184,6 +204,37 @@ def enqueue(c, bot, user_id, text, now, markup=None, public=False):
               (bot, user_id, json.dumps(display.message(c, bot, user_id, payload, public)), now, now))
 
 
+def live_offset(c, bot, now):
+    """Stored cursor, or 0 when it is too old to compare against new update IDs."""
+    row = c.execute('SELECT offset FROM telegram_cursors WHERE bot=?', (bot,)).fetchone()
+    newest = c.execute('SELECT MAX(created) FROM telegram_updates WHERE bot=?', (bot,)).fetchone()[0]
+    if not row or newest is None or now - newest > CURSOR_STALE_SECONDS:
+        return 0
+    return row['offset']
+
+
+def mark_seen(c, bot, uid, now):
+    c.execute('INSERT OR IGNORE INTO telegram_updates(bot,update_id,created) VALUES (?,?,?)', (bot, uid, now))
+    c.execute('INSERT INTO telegram_cursors(bot,offset) VALUES (?,?) ON CONFLICT(bot) DO UPDATE SET offset=excluded.offset', (bot, uid + 1))
+
+
+def throttled(c, bot, user_id, role, priority, now):
+    """Only chat messages count. An operator is told once per window, then ignored."""
+    if role != 'operator':
+        limit = GUEST_REPLY_LIMIT
+    else:
+        limit = OPERATOR_PRIORITY_LIMIT if priority else OPERATOR_REPLY_LIMIT
+    rows = c.execute(f"""SELECT json_extract(payload,'$.body.text') FROM telegram_outbox
+        WHERE bot=? AND user_id=? AND created>? AND {PAYLOAD_METHOD}='sendMessage'""",
+                     (bot, user_id, now - RATE_WINDOW_SECONDS))
+    texts = [row[0] for row in rows]
+    if len(texts) < limit:
+        return False
+    if role == 'operator' and THROTTLE_NOTICE not in texts:
+        enqueue(c, bot, user_id, THROTTLE_NOTICE, now)
+    return True
+
+
 def process_update(c, bot, update, now):
     """Caller holds BEGIN IMMEDIATE. Returns without trusting forwarded/chat IDs."""
     uid = update.get('update_id')
@@ -194,11 +245,9 @@ def process_update(c, bot, update, now):
     config = c.execute('SELECT enabled FROM production_config WHERE id=1').fetchone()
     if not config['enabled']:
         return
-    cursor = c.execute('SELECT offset FROM telegram_cursors WHERE bot=?', (bot,)).fetchone()
-    if cursor and uid < cursor['offset']:
+    if uid < live_offset(c, bot, now):
         return
-    c.execute('INSERT INTO telegram_updates VALUES (?,?,?)', (bot, uid, now))
-    c.execute('INSERT INTO telegram_cursors VALUES (?,?) ON CONFLICT(bot) DO UPDATE SET offset=excluded.offset', (bot, uid + 1))
+    mark_seen(c, bot, uid, now)
     callback = update.get('callback_query')
     message = callback.get('message', {}) if callback else update.get('message', {})
     sender = callback.get('from', {}) if callback else message.get('from', {})
@@ -220,8 +269,8 @@ def process_update(c, bot, update, now):
     if role != 'operator':
         # Revocation cleanup is not conditional on the reply rate limit.
         c.execute('DELETE FROM telegram_sessions WHERE bot=? AND user_id=?', (bot, user_id))
-    recent = c.execute('SELECT COUNT(*) FROM telegram_outbox WHERE bot=? AND user_id=? AND created>?', (bot, user_id, now - 60)).fetchone()[0]
-    if recent >= (30 if role == 'operator' else 6):
+    priority = text.lower() == '/batal' or action.startswith(('prod:', 'cancel:'))
+    if throttled(c, bot, user_id, role, priority, now):
         return
     if callback:
         # Public callback ACKs contain no report data; owners/new users need them too.
@@ -243,6 +292,7 @@ def process_update(c, bot, update, now):
     stage, data = (session['stage'], json.loads(session['data'])) if session else ('', {})
     expires = session['expires'] if session else now + 900
     original_stage = stage
+    original_data = json.loads(session['data']) if session else {}
     command = text.lower()
     if command == '/laporan' or action == 'nav:reports' or action.startswith('hist:'):
         try:
@@ -297,8 +347,6 @@ def process_update(c, bot, update, now):
             if stage=='confirm':
                 reply,markup=confirmation(c,data,reporter=f'{operator["name"]} (ID {user_id})',now=now)
                 renew_confirmation=True
-            elif not callback:
-                expires=now+900
         elif callback:
             nonce = data.get('nonce')
             if stage and nonce and action == 'cancel:' + nonce:
@@ -436,8 +484,10 @@ def process_update(c, bot, update, now):
     # their next real transition, not merely by viewing help or resuming.
     if stage and stage not in ('worker', 'shift', 'item_pick', 'item_kg', 'item_summary', 'confirm') and (stage != original_stage or command == '/periode'):
         data['nonce'] = secrets.token_urlsafe(12)
-    # A stale/wrong callback must not keep an old confirmation alive indefinitely.
-    if not callback and stage != 'confirm':
+    # Text, or a button that moved the draft, renews it. A stale/wrong callback
+    # must not keep an old confirmation alive indefinitely.
+    changed = (stage, data) != (original_stage, original_data)
+    if stage != 'confirm' and (not callback or changed):
         expires = now + 900
     if renew_confirmation:
         expires = now + 900
@@ -452,38 +502,122 @@ def process_update(c, bot, update, now):
         enqueue(c, bot, user_id, reply, now, markup)
 
 
+def due_jobs(c, bot, now):
+    return c.execute(f"""SELECT * FROM telegram_outbox WHERE bot=? AND sent IS NULL AND error IS NOT ?
+        AND attempts<CASE WHEN {PAYLOAD_METHOD}='answerCallbackQuery' THEN ? ELSE ? END
+        AND next_attempt<=? ORDER BY id LIMIT 10""",
+                     (bot, BLOCKED_ERROR, CALLBACK_ATTEMPTS, SEND_ATTEMPTS, now)).fetchall()
+
+
+def failed_reply_count(c, now):
+    """Recent chat messages given up on because delivery kept failing."""
+    return c.execute(f"""SELECT COUNT(*) FROM telegram_outbox WHERE sent IS NULL AND attempts>=?
+        AND created>? AND error IS NOT ? AND {PAYLOAD_METHOD}='sendMessage'""",
+                     (SEND_ATTEMPTS, now - FAILED_REPORT_SECONDS, BLOCKED_ERROR)).fetchone()[0]
+
+
+def load_payload(job):
+    try:
+        return json.loads(job['payload'])
+    except (TypeError, ValueError):
+        return None
+
+
+def prepare_job(token, bot, job, previous_payload, now):
+    """Returns (receiver still current, safe payload or None when blocked)."""
+    with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        config = receiver_config(c)
+        if not config['enabled'] or not config['token'] or cipher().decrypt(config['token'].encode()).decode() != token:
+            return False, None
+        payload = display.for_dispatch(c, bot, job['user_id'], previous_payload)
+        if payload is None or now - job['created'] > MESSAGE_LIFETIME_SECONDS:
+            c.execute('UPDATE telegram_outbox SET attempts=?,error=? WHERE id=?', (DROPPED_ATTEMPTS, BLOCKED_ERROR, job['id']))
+            return True, None
+        if payload != previous_payload:
+            # Persist safe legacy replacement before HTTP so all later retries
+            # use the same policy, never the old analytics-bearing text.
+            c.execute('UPDATE telegram_outbox SET payload=? WHERE id=?', (json.dumps(payload), job['id']))
+    return True, payload
+
+
+def retry_after_seconds(response):
+    """Wait requested by a 429, capped. 0 when absent or not a positive number."""
+    if response.status_code != 429:
+        return 0
+    try:
+        value = response.json()['parameters']['retry_after']
+    except (ValueError, KeyError, TypeError):
+        return 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+        return 0
+    return min(value, MAX_RETRY_AFTER_SECONDS)
+
+
+async def post_job(client, token, payload):
+    """Returns (delivered, retry_after). Never log the token-bearing URL."""
+    try:
+        r = await client.post(f'https://api.telegram.org/bot{token}/{payload["method"]}', json=payload['body'])
+        retry_after = retry_after_seconds(r)
+        return r.status_code == 200 and r.json().get('ok') is True, retry_after
+    except Exception:
+        return False, 0
+
+
+def record_attempt(job, method, ok, retry_after):
+    now = time.time()
+    delay = max(RETRY_BASE_SECONDS * 2 ** job['attempts'], retry_after)
+    attempts = job['attempts'] + 1
+    if method == 'answerCallbackQuery' and not ok and attempts >= CALLBACK_ATTEMPTS:
+        attempts = DROPPED_ATTEMPTS
+    with db.connect() as c:
+        c.execute('UPDATE telegram_outbox SET attempts=?,next_attempt=?,sent=?,error=? WHERE id=?',
+                  (attempts, now + delay, now if ok else None, None if ok else FAILED_ERROR, job['id']))
+
+
 async def dispatch(client, token, bot):
     now = time.time()
     with db.connect() as c:
-        jobs = c.execute('SELECT * FROM telegram_outbox WHERE bot=? AND sent IS NULL AND attempts<5 AND next_attempt<=? ORDER BY id LIMIT 10', (bot, now)).fetchall()
+        jobs = due_jobs(c, bot, now)
+    previous_method = None
     for job in jobs:
-        try:
-            previous_payload = json.loads(job['payload'])
-        except (TypeError, ValueError):
-            previous_payload = None
+        previous_payload = load_payload(job)
+        method = previous_payload.get('method') if isinstance(previous_payload, dict) else None
+        if previous_method == method == 'sendMessage':
+            await asyncio.sleep(SEND_PACE_SECONDS)
+        current, payload = prepare_job(token, bot, job, previous_payload, now)
+        if not current:
+            return
+        if payload is None:
+            continue
+        ok, retry_after = await post_job(client, token, payload)
+        previous_method = payload['method']
+        record_attempt(job, previous_method, ok, retry_after)
+
+
+def skip_update(bot, update):
+    """Mark a failing update as processed, in its own transaction."""
+    uid = update.get('update_id') if isinstance(update, dict) else None
+    if not isinstance(uid, int):
+        return
+    with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        mark_seen(c, bot, uid, time.time())
+
+
+def receive_update(encrypted_token, bot, update):
+    """One bad update is skipped; a busy database propagates so it is retried."""
+    try:
         with db.connect() as c:
             c.execute('BEGIN IMMEDIATE')
-            config = receiver_config(c)
-            if not config['enabled'] or not config['token'] or cipher().decrypt(config['token'].encode()).decode() != token:
-                return
-            payload = display.for_dispatch(c, bot, job['user_id'], previous_payload)
-            if payload is None or now - job['created'] > 86400:
-                c.execute('UPDATE telegram_outbox SET attempts=5,error=? WHERE id=?', ('Pesan diblokir: akses, kebijakan tampilan, atau kedaluwarsa.', job['id']))
-                continue
-            if payload != previous_payload:
-                # Persist safe legacy replacement before HTTP so all later retries
-                # use the same policy, never the old analytics-bearing text.
-                c.execute('UPDATE telegram_outbox SET payload=? WHERE id=?', (json.dumps(payload), job['id']))
-        ok = False
-        try:
-            r = await client.post(f'https://api.telegram.org/bot{token}/{payload["method"]}', json=payload['body'])
-            ok = r.status_code == 200 and r.json().get('ok') is True
-        except Exception:
-            pass
-        with db.connect() as c:
-            c.execute('UPDATE telegram_outbox SET attempts=attempts+1,next_attempt=?,sent=?,error=? WHERE id=?',
-                      (now + 60 * 2 ** job['attempts'], now if ok else None, None if ok else 'Telegram menolak pesan atau jaringan bermasalah.', job['id']))
-        await asyncio.sleep(1.05)
+            current = receiver_config(c)
+            if current['enabled'] and current['token'] == encrypted_token:
+                process_update(c, bot, update, time.time())
+    except sqlite3.OperationalError:
+        raise
+    except Exception as exc:
+        log.warning('Production bot skipped an update (%s)', type(exc).__name__)
+        skip_update(bot, update)
 
 
 async def run(stop):
@@ -497,18 +631,14 @@ async def run(stop):
                     token = cipher().decrypt(config['token'].encode()).decode()
                     bot = token.split(':', 1)[0]  # Stable bot ID across secret rotation.
                     with db.connect() as c:
-                        row = c.execute('SELECT offset FROM telegram_cursors WHERE bot=?', (bot,)).fetchone()
+                        offset = live_offset(c, bot, time.time())
                     r = await client.post(f'https://api.telegram.org/bot{token}/getUpdates', json={
-                        'offset': row['offset'] if row else 0, 'timeout': 10, 'limit': 30,
+                        'offset': offset, 'timeout': 10, 'limit': 30,
                         'allowed_updates': ['message', 'callback_query']})
                     if r.status_code != 200 or not r.json().get('ok'):
                         raise ValueError('Telegram polling rejected')
                     for update in r.json()['result']:
-                        with db.connect() as c:
-                            c.execute('BEGIN IMMEDIATE')
-                            current = receiver_config(c)
-                            if current['enabled'] and current['token'] == config['token']:
-                                process_update(c, bot, update, time.time())
+                        receive_update(config['token'], bot, update)
                     with db.connect() as c:
                         db.set_meta(c, 'production_bot_success', time.time())
                         db.set_meta(c, 'production_bot_error', None)

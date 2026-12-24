@@ -245,7 +245,9 @@ def test_callback_flood_is_bounded_and_deduplicated(client, role, maximum):
             cb = tap(uid, 'nav:menu')
             bot.process_update(c, 'bot', cb, now)
             bot.process_update(c, 'bot', cb, now)
-        assert count(c, 'telegram_outbox') == maximum
+        sent = c.execute("SELECT COUNT(*) FROM telegram_outbox WHERE json_extract(payload,'$.method')='sendMessage'").fetchone()[0]
+        assert sent == maximum + (role == 'operator')  # Operators also get one throttle notice.
+        assert count(c, 'telegram_outbox') == sent + maximum  # One ACK per answered tap.
         assert count(c) == 0
 
 

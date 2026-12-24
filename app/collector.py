@@ -152,17 +152,20 @@ async def dispatch_notifications(client):
                 c.execute('UPDATE alert_deliveries SET attempted=?,error=? WHERE alert_id=? AND recipient=?',
                           (now, 'Penerima nonaktif atau tidak lagi terdaftar.', row['id'], row['recipient']))
                 continue
-        error = None
+        error, unreachable = None, False
         try:
             await send_telegram(client, latest | {'telegram_chat_id': row['recipient']}, f"Suryakita · Shelly\n{row['message']}\nWaktu: {datetime.fromtimestamp(row['opened'], TZ):%d %b %Y %H:%M} WIB\nhttps://suryakita.biz.id/shelly/")
-        except Exception:
+        except Exception as exc:
             error = 'Pengiriman gagal. Periksa konfigurasi Telegram atau jaringan.'
+            unreachable = isinstance(exc, httpx.TransportError)
         with db.connect() as c:
             c.execute('UPDATE alert_deliveries SET attempted=?,sent=?,error=? WHERE alert_id=? AND recipient=?',
                       (now, now if error is None else None, error, row['id'], row['recipient']))
             status = c.execute('SELECT MIN(sent) AS sent,SUM(sent IS NULL) AS pending FROM alert_deliveries WHERE alert_id=?', (row['id'],)).fetchone()
             c.execute('UPDATE alerts SET attempted=?,notified=?,delivery_error=? WHERE id=?',
                       (now, status['sent'], 'Sebagian penerima belum menerima pesan.' if status['pending'] else None, row['id']))
+        if unreachable:
+            break  # Each send can take the full timeout; do not stall meter polling.
         await asyncio.sleep(1.1)
 
 
