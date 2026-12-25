@@ -121,7 +121,7 @@ def save_item(body: CatalogItem, user=Depends(security.admin)):
             c.execute('BEGIN IMMEDIATE')
             from .production_goods import linked_article
             if body.id is not None and linked_article(c, body.id):
-                raise production.ProductionError('Item ini adalah barang jadi. Ubah melalui Persediaan → Daftar barang agar identitas tetap konsisten.')
+                raise production.ProductionError('Item ini adalah barang jadi. Ubah melalui Stok → Stok barang agar identitas tetap konsisten.')
             return items.save_catalog(c, body.name, body.active, body.id)
     except production.ProductionError as exc:
         raise HTTPException(409, str(exc))
@@ -139,7 +139,7 @@ def delete_catalog_entry(kind, entity_id, body, user):
             if kind == 'items':
                 from .production_goods import linked_article
                 if linked_article(c, entity_id):
-                    raise production.ProductionError('Item ini terhubung ke barang jadi. Hapus melalui Persediaan → Daftar barang.')
+                    raise production.ProductionError('Item ini terhubung ke barang jadi. Hapus melalui Stok → Stok barang.')
             return production_catalog.delete(c, kind, entity_id, body.expected_updated, f'web:{user["username"]}')
     except production.ProductionError as exc:
         raise HTTPException(409, str(exc))
@@ -186,7 +186,7 @@ def record_history(filters=Depends(history_filters), limit: int = Query(25, ge=1
     try:
         with db.connect() as c:
             c.execute('BEGIN')
-            return items.history(c, **filters, limit=limit, offset=offset)
+            return {**items.history(c, **filters, limit=limit, offset=offset), 'totals': items.history_totals(c, **filters)}
     except production.ProductionError as exc:
         raise HTTPException(400, str(exc))
 

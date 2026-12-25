@@ -17,7 +17,7 @@ HELP = ('Operator dikenali dari ID Telegram. Pilih item → kg. Tambah item jika
         'Jika jadwal shift aktif, periode otomatis adalah shift yang berjalan saat pesan kg pertama dikirim; hasil sementara sampai shift selesai. '
         'Periode dikunci pada kg pertama, bukan saat item terakhir. '
         'Ubah periode atau /periode untuk laporan terlambat. /laporan menampilkan laporan kiriman akun Anda. '
-        'Barang jadi/item produksi dikelola admin di Persediaan → Daftar barang; nama operator di Daftar operator produksi.')
+        'Barang jadi/item produksi dikelola admin di Stok → Stok barang; nama operator di Daftar operator produksi.')
 
 
 def kg_text(grams):
@@ -55,7 +55,7 @@ def summary(data):
 def view(stage, data):
     nonce = data['nonce']
     if stage == 'item_pick':
-        reply = 'Pilih item yang dibuat.' if data.get('item_options') else 'Tidak ada item aktif yang bisa ditambahkan. Minta admin mendaftarkan barang jadi di Persediaan → Daftar barang.'
+        reply = 'Pilih item yang dibuat.' if data.get('item_options') else 'Tidak ada item aktif yang bisa ditambahkan. Minta admin mendaftarkan barang jadi di Stok → Stok barang.'
         buttons = [[ui.button(r['item_name'][:55], f'item:{nonce}:{r["item_id"]}')] for r in data.get('item_options', [])]
         paging = []
         if data.get('item_page', 0): paging.append(ui.button('Sebelumnya', 'itprev:'+nonce))

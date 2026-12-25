@@ -123,6 +123,9 @@
   .production-table-region tbody td.production-row-actions { grid-column:1 / -1; order:4; padding:0; }
 }
 
+#production-history-days :is(th,td) { padding:10px 14px; font-size:13px; }
+#production-history-days tbody th { color:var(--ink); }
+
 /* UX Plan B2: history on phones. Desktop keeps its DOM and layout; these rules only wrap and reorder the same elements at <=767px. */
 @media(max-width:767px) {
   [data-section="history"] { display:flex; flex-wrap:wrap; align-items:flex-start; gap:12px 8px; }
@@ -134,6 +137,10 @@
   #production-history-export { order:1; align-self:flex-start; margin-top:12px; }
   #production-history-applied { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   #production-history-applied:empty, #production-history-feedback:empty { display:none; }
+  /* Totals must not push the first report down: the one-line total stays under the filter summary, the per-date table follows the list. */
+  [data-section="history"] > .section-intro { margin-bottom:0; }
+  #production-history-total { margin:-6px 0 0; font-size:14px; line-height:1.4; }
+  #production-history-days { order:1; margin:0; }
   #production-history-pages-top { display:none; }
   #production-history-scroll-hint { display:none; }
   #production-history-table { display:block; width:100%; min-width:0; }

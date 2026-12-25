@@ -31,7 +31,7 @@ STATIC = Path(__file__).parent / 'static'
 # Served inline: release tooling refuses new runtime files, so the main PWA reuses the Gudang icon PNGs.
 MAIN_MANIFEST = {
     'id': '/shelly/', 'name': 'Shelly — Suryakita Energy Monitor', 'short_name': 'Shelly',
-    'description': 'Monitor energi, produksi, dan persediaan Suryakita.',
+    'description': 'Monitor energi, produksi, dan stok Suryakita.',
     'start_url': '/shelly/', 'scope': '/shelly/', 'display': 'standalone', 'orientation': 'any',
     'lang': 'id', 'dir': 'ltr', 'theme_color': '#102e30', 'background_color': '#f3f6f2',
     'icons': [

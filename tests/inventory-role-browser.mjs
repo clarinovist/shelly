@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import {start, BASE, DOCUMENT_TABS} from './inventory-browser-support.mjs';
+import {start, BASE, MOVE_KINDS} from './inventory-browser-support.mjs';
 
 const h = await start();
 const {page} = h;
 const visibleNav = () => page.$$eval('.sidebar [data-page]', es => es.filter(e => e.checkVisibility()).map(e => e.dataset.page));
 const visibleTabs = () => page.$$eval('[data-wf-tab]', es => es.filter(e => e.checkVisibility()).map(e => e.dataset.wfTab));
-const rowCount = () => page.$$eval('#wf-documents tr', es => es.length);
+const goodsCount = () => page.$$eval('#wf-catalog-list tbody th', es => es.length);
 try {
   await page.setViewport({width: 1440, height: 900});
   await page.goto(BASE + '/shelly/', {waitUntil: 'networkidle0'});
@@ -13,16 +13,14 @@ try {
   assert.equal(await h.text('#profile-role'), 'Inventory Control');
   assert.deepEqual(await visibleNav(), ['production', 'inventory']);
   assert.equal(await page.evaluate(() => state.page), 'inventory');
-  // Lands on the history list, not on shortcut cards; same read-only view as a viewer.
+  // Lands on the stock list, not on shortcut cards; same read-only view as a viewer.
   await h.assertReadOnlyPage();
-  assert.equal(await page.$eval('[data-wf-tab="receipt"]', e => e.getAttribute('aria-pressed')), 'true');
-  assert.ok(await rowCount() > 0, 'history rows are listed on landing');
-  assert.equal(await page.$eval('#wf-list-title', e => e.textContent), 'Barang Masuk');
-  assert.deepEqual(await visibleTabs(), ['receipt', 'production', 'shipment', 'material', 'product', 'recap']);
-  assert.equal(await page.$eval('#wf-advanced-nav', e => e.checkVisibility()), true, 'Semua transaksi stays reachable');
+  assert.equal(await page.$eval('[data-wf-tab="stock"]', e => e.getAttribute('aria-pressed')), 'true');
+  assert.ok(await goodsCount() > 0, 'goods with their stock are listed on landing');
+  assert.match(await h.text('#wf-catalog-list'), /\d kg/);
+  assert.deepEqual(await visibleTabs(), ['stock', 'moves']);
   assert.equal(await page.$eval('#wf-article-create', e => e.hidden), true, 'master barang stays admin-only');
-  await h.tab('documents');
-  await h.filter({'#wf-filter-kind': 'adjustment'});
+  await h.moves('adjustment');
   await page.waitForFunction(() => document.getElementById('wf-applied').textContent.includes('Penyesuaian Stok'));
   assert.match(await h.text('#wf-documents'), /Penyesuaian Stok/);
   // Detail and audit are readable; the role gets no cancel/post/edit.
@@ -48,7 +46,8 @@ try {
     assert.ok(targets.every(t => t.width >= 44 && t.height >= 44), JSON.stringify(targets));
     await h.openInventory();
     await h.assertReadOnlyPage();
-    for (const name of DOCUMENT_TABS) {await h.tab(name); await h.noOverflow(width + '/' + name);}
+    await h.tab('stock'); await h.noOverflow(width + '/stock');
+    for (const kind of MOVE_KINDS) {await h.moves(kind); await h.noOverflow(width + '/' + kind);}
     const tabs = await page.$$eval('.workflow-tabs .section-button', es => es.filter(e => e.checkVisibility()).map(e => e.getBoundingClientRect().height));
     assert.ok(tabs.every(height => height >= 44), JSON.stringify({width, tabs}));
   }
@@ -56,7 +55,7 @@ try {
   assert.deepEqual(h.writes.statusChanges(), [], 'the inventory role never cancels or posts here');
   assert.deepEqual(h.notFound, []);
   assert.deepEqual(h.errors, []);
-  console.log(JSON.stringify({passed: true, role: 'inventory', landing: 'history-list', writeControls: 0, widths: [375, 1440], errors: h.errors}));
+  console.log(JSON.stringify({passed: true, role: 'inventory', landing: 'stock-list', writeControls: 0, widths: [375, 1440], errors: h.errors}));
 } catch (error) {
   await h.diagnose();
   throw error;

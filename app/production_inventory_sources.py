@@ -47,7 +47,7 @@ def validate(c, body, document_id=None):
         raise ValueError('Laporan sumber berubah/dibatalkan; batalkan draf basi lalu pilih ulang laporan.')
     linked = c.execute('SELECT id FROM workflow_documents WHERE linked_entry_id=?', (row['id'],)).fetchone()
     if linked and linked['id'] != document_id:
-        raise ValueError('Laporan sudah terhubung ke dokumen persediaan lain.')
+        raise ValueError('Laporan sudah terhubung ke dokumen stok lain.')
     expected = outputs(c, row)
     actual = [line for line in body.lines if line.role == 'output']
     if {line.article_id: (Decimal(line.quantity), line.unit) for line in actual} != {

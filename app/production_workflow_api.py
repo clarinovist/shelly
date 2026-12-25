@@ -226,7 +226,7 @@ def audit(identity: int = Path(ge=1, le=2**63-1), limit: int = Query(10, ge=1, l
         return {'rows': rows, 'total': total, 'limit': limit, 'offset': offset}
 
 
-def filters(kind: Literal['receipt', 'production', 'shipment', 'adjustment'] | None = None,
+def filters(kind: Literal['receipt', 'production', 'shipment', 'adjustment', 'stock'] | None = None,
             status: Literal['draft', 'posted', 'cancelled'] | None = None,
             start_day: date | None = None, end_day: date | None = None,
             shift_number: int | None = Query(None, ge=1, le=3), product_id: int | None = Query(None, ge=1, le=2**63-1)):

@@ -60,7 +60,7 @@ async function showApp(user) {
 }
 const pages = {
   overview: ['Ringkasan', 'Ringkasan energi', 'ENERGI DALAM PANTAUAN', 'Gambaran pemakaian listrik Anda, dalam satu tempat.'],
-  inventory: ['Persediaan', 'Persediaan', 'BARANG & PERGERAKAN', 'Riwayat stok dan transaksi barang. Pencatatan dilakukan di Aplikasi Gudang.'],
+  inventory: ['Stok', 'Stok', 'BARANG & PERGERAKAN', 'Sisa stok dan riwayat keluar masuk barang. Pencatatan dilakukan di Aplikasi Gudang.'],
   production: ['Produksi', 'Energi untuk setiap kg', 'PRODUKSI PELET', 'Hasil produk jadi dan biaya listrik pabrik, per shift.'],
   history: ['Histori energi', 'Setiap kWh, tercatat', 'PAHAMI POLA PEMAKAIAN', 'Dari pembacaan meter menjadi catatan yang bermakna.'],
   thermo: ['Suhu', 'Suhu tetap terkendali', 'PANTAUAN SUHU MESIN', 'Suhu aktual dan target pengontrol TK4S, hanya untuk dilihat.'],

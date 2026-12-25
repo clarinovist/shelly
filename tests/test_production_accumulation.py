@@ -236,3 +236,22 @@ def test_own_history_multiple_reporters_and_item_filters(client):
         assert history['rows'][0]['items'][0]['item_name'] == 'Pelet A'
         assert production_items.history(c,day,day,item_id=9999)['total'] == 0
         assert shifts.report(c,day,cfg,include_legacy=False)['rows'][0]['items'][0]['grams'] == 2000
+
+
+def test_history_totals_cover_every_page_and_skip_cancelled_input(client):
+    with db.connect() as c:
+        day, start, s, cfg = fixture(c)
+        previous = shifts.save(c, shifts.resolve(c, day, 1, s['id']), 50000, 'legacy', 'web', operator_id=1)
+    assert previous
+    headers = login(client)
+    submit(client, headers, day, s['id'], '100', 'totals-input-key-1')
+    gone = submit(client, headers, day, s['id'], '30.5', 'totals-input-key-2').json()['id']
+    path = f'/shelly/api/production/history?start_day={day}&end_day={day}'
+    assert client.get(path + '&limit=1').json()['totals'] == {
+        'days': [{'day': day, 'grams': 180500, 'entries': 3}], 'grams': 180500, 'entries': 3}
+    client.post(f'/shelly/api/production/shifts/entries/{gone}/cancel', headers=headers,
+                json={'expected_version': 1, 'reason': 'Input salah'})
+    data = client.get(path).json()
+    assert data['total'] == 3 and data['totals']['grams'] == 150000 and data['totals']['entries'] == 2
+    assert client.get(path + '&status=cancelled').json()['totals'] == {'days': [], 'grams': 0, 'entries': 0}
+    assert client.get(path + '&operator_id=999').json()['totals']['days'] == []

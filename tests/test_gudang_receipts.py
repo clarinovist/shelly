@@ -6,7 +6,7 @@ import pytest
 from app import db, gudang, production_inventory as inventory, production_openings as openings, security
 from app import production_workflow_store as store
 from app.energy import TZ
-from gudang_support import GUDANG, ORIGIN, OPENING_DAY, balance, client, count, headers, receive, ship, warehouse  # noqa: F401
+from gudang_support import GUDANG, ORIGIN, OPENING_DAY, WORKFLOW, balance, client, count, headers, receive, ship, warehouse  # noqa: F401
 from test_app import login
 
 NOTHING = (0, 0, 0)
@@ -200,3 +200,21 @@ def test_other_roles_and_anonymous_callers_cannot_post_receipts(client, headers,
     client.cookies.set('shelly_gudang', token, domain='suryakita.biz.id', path='/shelly')
     assert client.post(GUDANG + '/receipts', headers={**headers, 'X-CSRF-Token': 'forged'}, json=body).status_code == 403
     assert stored() == NOTHING
+
+
+def test_first_raw_material_goes_from_dashboard_registration_to_a_received_truck(client, headers, warehouse):
+    """Alur pertama kali: admin mendaftarkan bahan dan saldo awal 0, lalu gudang mencatat truk di hari yang sama."""
+    from app import gudang
+    today = gudang.today(gudang.clock())
+    admin = login(client, 'admin')
+    saved = client.post(f'{WORKFLOW}/articles', headers=admin, json={'name': 'Serbuk kayu', 'kind': 'material', 'unit': 'kg'})
+    assert saved.status_code == 200, saved.text
+    material = saved.json()
+    assert receive(client, headers, material['id'], '8000').status_code == 409  # belum ada saldo awal
+    opening = client.put(f'{WORKFLOW}/articles/{material["id"]}/opening', headers=admin, json={
+        'expected_version': material['version'], 'day': today, 'quantity': '0', 'reason': 'Mulai catat bahan masuk'})
+    assert opening.status_code == 200, opening.text
+    first = receive(client, headers, material['id'], '8000', reference='Nota 12', notes='Pemasok A')
+    assert first.status_code == 200, first.text
+    assert receive(client, headers, material['id'], '6500.5', request_key='gudang:second-truck-0001').status_code == 200
+    assert balance(client, material['id']) == '14500.5'

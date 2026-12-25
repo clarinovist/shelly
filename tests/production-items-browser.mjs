@@ -64,7 +64,7 @@ try{
  for(const width of [320,375,768,1440]){
   await page.setViewport({width,height:900,isMobile:width<768,hasTouch:width<768});await page.waitForSelector('#app-screen:not([hidden])');await click('[data-page="production"]');
   for(const name of ['report','history','entry','manage']){
-   await section(name);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,`${width}/${name}`);
+   await section(name);assert.equal(await page.evaluate(w=>document.documentElement.scrollWidth>w,width),false,`${width}/${name}`);
    if(name==='manage')assert.equal(await page.$eval('[data-goods-catalog]',e=>e.checkVisibility()),true);
    if(width===375){await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:`private/items-${name}-375.png`});}
   }

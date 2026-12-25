@@ -5,7 +5,7 @@
   G.createStockForm({
     prefix: 'receive', view: 'receive', endpoint: 'receipts', openEvent: 'receive-for', outgoing: false,
     isEligible: article => article.kind === 'material' && G.isReady(article),
-    extras: [['reference', 'Referensi'], ['notes', 'Catatan']],
+    extras: [['reference', 'Nota / plat truk'], ['notes', 'Pemasok / catatan']],
     words: {
       lineLabel: 'Bahan', pick: 'Pilih bahan baku', infoEmpty: 'Pilih bahan baku untuk melihat stok sekarang.',
       chooseProblem: 'pilih bahan baku.', positiveProblem: 'jumlah barang masuk harus lebih dari 0.',

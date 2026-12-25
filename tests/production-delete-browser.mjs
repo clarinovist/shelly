@@ -10,7 +10,7 @@ export async function verifyMasterDeletion({page,click,set,section}) {
     await click(selector);await dialog;
   }
   async function workers(){await click('[data-page="production"]');await section('manage');if(!await page.$eval('#production-workers-panel',e=>e.open))await click('#production-workers-panel > summary');}
-  async function goods(){await click('[data-page="inventory"]');await page.waitForFunction(()=>!document.getElementById('wf-body').hidden&&!document.getElementById('wf-refresh').disabled);await click('[data-wf-tab="product"]');}
+  async function goods(){await click('[data-page="inventory"]');await page.waitForFunction(()=>!document.getElementById('wf-body').hidden&&!document.getElementById('wf-refresh').disabled);await click('[data-wf-tab="stock"]');}
   const before=(await api('config')).data,historyBefore=(await api('history')).data;
   const reportDay=historyBefore.rows.find(r=>r.schedule_id)?.operational_day;
   const summaryBefore=(await api('report?day='+reportDay+'&view=shift')).data.summary;
@@ -30,7 +30,7 @@ export async function verifyMasterDeletion({page,click,set,section}) {
     await confirmDelete(remove,product.name,false);assert.equal(deletions.length,prior);await confirmDelete(remove,product.name,true);await page.waitForSelector(remove,{hidden:true});assert.equal(deletions.length,prior+1);
     assert.equal(await page.$eval('#wf-article-editor',e=>e.hidden),true);assert.equal(await page.evaluate(()=>document.activeElement.id),'wf-catalog-list-search');
     assert.ok(!(await api('config')).data.items.some(r=>r.id===product.production_item_id));
-    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    assert.equal(await page.evaluate(w=>document.documentElement.scrollWidth>w,width),false);
   }
   // Both master types retain stale-version rejection from a second client.
   await workers();const worker=before.workers[0];await api('workers','PUT',{id:worker.id,name:worker.name+' renamed',active:true});

@@ -18,7 +18,7 @@ try {
   const entriesBefore = (await h.read('production/history')).total;
 
   // Dated opening balances stay an admin job: the confirmation can be declined, then accepted.
-  await h.tab('product');
+  await h.tab('stock');
   await openOpening(1);
   await h.set('#wf-opening-day', day); await h.set('#wf-opening-quantity', '0'); await h.set('#wf-opening-reason', 'Stok fisik barang jadi');
   h.flags.dismissNext = true; await h.click('#wf-opening-save');
@@ -26,13 +26,13 @@ try {
   await h.click('#wf-opening-save'); await feedback('tersimpan');
   assert.match(await h.text('#wf-opening-history'), /0 kg/);
   await h.click('#wf-opening-close');
-  await h.tab('material');
+  await h.tab('stock');
   await openOpening(2);
   assert.match(await h.text('#wf-opening-current'), /100 kg/);
   await h.click('#wf-opening-close');
 
   // A Telegram production report already linked to a stock document: readable, auditable, never re-entered here.
-  await h.tab('production');
+  await h.moves('production');
   const linked = (await h.read('production/workflow/documents?kind=production')).rows[0];
   assert.equal(linked.linked_entry_id, 2);
   assert.equal(linked.payload.source_snapshot.reported_by, 'telegram:123 (Reporter)');
@@ -54,10 +54,10 @@ try {
   for (const width of WIDTHS) {
     await h.resize(width);
     await h.openInventory();
-    await h.tab('production');
+    await h.moves('production');
     assert.equal(await page.$$eval('[data-source-entry],#wf-sources-panel,#wf-source-open', es => es.length), 0);
     await h.noOverflow(width + '/production');
-    await h.tab('material');
+    await h.tab('stock');
     await openOpening(2);
     assert.match(await h.text('#wf-opening-current'), /100 kg/);
     await h.noOverflow(width + '/opening');
@@ -68,12 +68,12 @@ try {
   await h.click('#logout'); await page.waitForSelector('#login-screen:not([hidden])');
   await h.login('viewer');
   await h.assertReadOnlyPage();
-  await h.tab('material');
+  await h.tab('stock');
   await openOpening(2);
   assert.equal(await page.$eval('#wf-opening-form', e => e.hidden), true);
   assert.match(await h.text('#wf-opening-history'), /100 kg/);
   await h.click('#wf-opening-close');
-  await h.tab('production');
+  await h.moves('production');
   await h.click('[data-wf-detail="' + linked.id + '"]');
   await page.waitForSelector('#wf-detail[open]');
   assert.equal(await page.$eval('#wf-actions', e => e.hidden), true);

@@ -45,11 +45,19 @@
     const value=listWorkspaces.dayRange(days);
     $('production-history-start').value=value.start;$('production-history-end').value=value.end;
   }
+  // Totals cover every matching report, not the page on screen; cancelled input is already left out.
+  function renderTotals(totals) {
+    const days=totals?.days||[], line=$('production-history-total');
+    line.hidden=$('production-history-days').hidden=!days.length;
+    const note=applied?.has('item_id')?' (seluruh item dalam laporan, bukan hanya item terpilih)':'';
+    line.textContent=days.length?`Total ${num(totals.grams/1000,3)} kg dari ${totals.entries} laporan${note}`:'';
+    $('production-history-days-list').innerHTML=days.map(d=>`<tr><th scope="row">${esc(d.day)}</th><td>${esc(d.entries)}</td><td>${num(d.grams/1000,3)}</td></tr>`).join('');
+  }
   function apply() {
     applied=new URLSearchParams({start_day:$('production-history-start').value,end_day:$('production-history-end').value,status:$('production-history-status').value});
     for(const [id,name] of [['production-history-worker','operator_id'],['production-history-item','item_id']])if($(id).value)applied.set(name,$(id).value);
     appliedLabel=`${applied.get('start_day')} – ${applied.get('end_day')} WIB · `+['production-history-worker','production-history-item','production-history-status'].map(id=>$(id).selectedOptions[0]?.textContent||'Semua').join(' · ');
-    paging.offset=0;refresh();
+    paging.offset=0;renderTotals();refresh();
   }
   async function refresh() {
     if(!state.user||!applied)return;
@@ -65,9 +73,10 @@
       if(data.total>0&&paging.offset>=data.total){paging.offset=Math.floor((data.total-1)/paging.limit)*paging.limit;return refresh();}
       rows=data.rows;paging={offset:data.total?data.offset:0,total:data.total,limit:data.limit};
       $('production-history-list').innerHTML=rows.length?rows.map(row=>`<tr><th scope="row">${periodCell(row)}</th><td data-label="Operator">${esc(row.operator_name||'Belum tercatat')}</td><td data-label="Item">${row.items.length?esc(row.items[0].item_name)+(row.items.length>1?` <small>+${row.items.length-1} item</small>`:''):'Item belum tercatat'}</td><td data-label="Total kg">${num(row.grams/1000,3)}</td><td data-label="Status"><span class="badge ${row.status==='cancelled'?'warning':'live'}">${row.status==='cancelled'?'Dibatalkan':'Tersimpan'}</span></td><td data-label="Aksi"><button type="button" class="button" data-history-detail="${key(row)}" aria-label="Detail ${esc(kind(row))}, ${esc(row.operator_name||'laporan')}">Detail</button></td></tr>`).join(''):'<tr><td colspan="6" class="empty-state"><div class="empty-state-body">Belum ada laporan yang cocok. Ubah tanggal atau filter; laporan dibatalkan tetap tersedia melalui status Semua atau Dibatalkan.</div></td></tr>';
+      renderTotals(data.totals);
       $('production-history-feedback').textContent='';
     } catch(error) {
-      if(generation===request&&state.user===user){rows=[];$('production-history-list').textContent='';paging={...paging,total:0,offset:0};$('production-history-feedback').textContent=error.message;}
+      if(generation===request&&state.user===user){rows=[];$('production-history-list').textContent='';renderTotals();paging={...paging,total:0,offset:0};$('production-history-feedback').textContent=error.message;}
     } finally {if(generation===request&&state.user===user){loading=false;pages.update(paging);$('production-history-list').setAttribute('aria-busy','false');}}
   }
   async function open() {
@@ -153,6 +162,7 @@
     $('production-history-export').href='/shelly/api/production/history/export';$('production-history-list').setAttribute('aria-busy','false');
     $('production-detail-audit').hidden=true;$('production-detail-feedback').textContent='';
     $('production-cancel-context').textContent='';$('production-cancel-feedback').textContent='';
+    renderTotals();$('production-history-days').open=false;
     for(const id of ['production-history-list','production-history-applied','production-history-feedback','production-detail-content','production-detail-actions','production-detail-versions'])$(id).textContent='';
     pages.update(paging);
   }};

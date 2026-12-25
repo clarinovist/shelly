@@ -1,12 +1,12 @@
-// Shared helpers for the history-only Persediaan browser harnesses (disposable local server only).
+// Shared helpers for the history-only Stok browser harnesses (disposable local server only).
 import puppeteer from 'puppeteer-core';
 import assert from 'node:assert/strict';
 
 export const BASE = process.env.TEST_URL;
 assert.equal(BASE, 'http://localhost:8113', 'Disposable local server only');
-export const HISTORY_NOTE = 'Persediaan di dashboard hanya riwayat. Barang masuk, kiriman, dan penyesuaian stok dicatat di Aplikasi Gudang.';
+export const HISTORY_NOTE = 'Stok bertambah otomatis dari laporan Produksi. Barang masuk, kiriman, dan penyesuaian dicatat di Aplikasi Gudang.';
 export const WIDTHS = [320, 390, 768, 1440];
-export const DOCUMENT_TABS = ['receipt', 'production', 'shipment', 'recap'];
+export const MOVE_KINDS = ['stock', 'receipt', 'shipment', 'adjustment', 'production'];
 export const WRITE_CONTROL_IDS = ['wf-operator-home', 'wf-source-open', 'wf-sources-panel', 'wf-resume', 'wf-create', 'wf-manual-help',
   'wf-editor', 'wf-form', 'wf-save', 'wf-new', 'wf-kind-dialog', 'wf-edit'];
 const CHROME = (process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
@@ -78,9 +78,13 @@ export async function start({intercept = null} = {}) {
     else await page.waitForFunction(() => state.page === 'inventory' && !document.getElementById('wf-body').hidden);
   }
   async function tab(name) {
-    if (['documents', 'stock', 'catalog'].includes(name)) await page.$eval('#wf-advanced-nav', e => {e.open = true;});
     await click('[data-wf-tab="' + name + '"]');
     await idle();
+  }
+  // Opening "Keluar masuk stok" always starts from the default filter; other kinds are applied through the form.
+  async function moves(kind = 'stock') {
+    await tab('moves');
+    if (kind !== 'stock') await filter({'#wf-filter-kind': kind});
   }
   async function filter(values, {reset = false} = {}) {
     if (!await page.$eval('#wf-filter', e => e.closest('details').open)) await click('details:has(> #wf-filter) > summary');
@@ -90,7 +94,8 @@ export async function start({intercept = null} = {}) {
     await idle();
   }
   const read = path => page.evaluate(p => api(p), path);
-  const noOverflow = label => page.evaluate(() => document.documentElement.scrollWidth > innerWidth).then(over => assert.equal(over, false, 'horizontal overflow ' + label));
+  // innerWidth grows with the content on phone emulation, so compare against the configured viewport.
+  const noOverflow = label => page.evaluate(width => document.documentElement.scrollWidth > width, page.viewport().width).then(over => assert.equal(over, false, 'horizontal overflow ' + label));
   const text = selector => page.$eval(selector, e => e.textContent);
   async function resize(width, height = 950) {
     await page.setViewport({width, height, isMobile: width < 768, hasTouch: width < 768});
@@ -117,5 +122,5 @@ export async function start({intercept = null} = {}) {
     console.error(JSON.stringify({view, errors, notFound, lastResponses: responses.slice(-12)}));
   }
   async function close() {await browser.close();}
-  return {browser, page, errors, notFound, flags, click, set, idle, openInventory, login, tab, filter, read, noOverflow, text, resize, writes, assertReadOnlyPage, close, diagnose, delay};
+  return {browser, page, errors, notFound, flags, click, set, idle, openInventory, login, tab, moves, filter, read, noOverflow, text, resize, writes, assertReadOnlyPage, close, diagnose, delay};
 }

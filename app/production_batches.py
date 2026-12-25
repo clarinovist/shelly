@@ -46,7 +46,7 @@ def guard_linked_edit(c, entry_id, workflow_document_id=None, *, allow_automatic
     if linked and linked['source_entry_id'] is not None:
         automatic = linked['request_key'].startswith(f'production-stock-entry-{entry_id}-v')
         if linked['status'] == 'posted' and not (allow_automatic_stock and automatic):
-            raise entries.Error('Laporan sudah dibukukan ke stok. Batalkan dokumen persediaan dahulu sebelum mengoreksi laporan.')
+            raise entries.Error('Laporan sudah dibukukan ke stok. Batalkan dokumen stok dahulu sebelum mengoreksi laporan.')
         return  # A draft may become stale; posting validates the source version again.
     if linked and (linked['id'] != workflow_document_id or linked['status'] != 'posted'):
         raise entries.Error('Input terhubung ke workflow stok; batalkan melalui dokumen workflow, bukan koreksi kg terpisah.')

@@ -37,7 +37,7 @@ def linked_article(c, item_id):
 def legacy_item(c, item_id, expected_updated):
     row = c.execute('SELECT * FROM production_items WHERE id=?', (item_id,)).fetchone()
     if not row or row['deleted_at'] is not None or expected_updated is None or row['updated'] != expected_updated:
-        raise ValueError('Item produksi berubah atau sudah dihapus. Muat ulang Daftar barang.')
+        raise ValueError('Item produksi berubah atau sudah dihapus. Muat ulang Stok barang.')
     return dict(row)
 
 
@@ -73,7 +73,7 @@ def save(c, code, name, kind, actor, article_id=None, expected_version=None, act
     with atomic(c):
         prior = inventory.article(c, article_id) if article_id is not None else None
         if prior and prior['version'] != expected_version:
-            raise ValueError('Barang berubah. Muat ulang Daftar barang.')
+            raise ValueError('Barang berubah. Muat ulang Stok barang.')
         existing_link = prior['production_item_id'] if prior else None
         if existing_link is not None and production_item_id not in (None, existing_link):
             raise ValueError('Hubungan item produksi tidak dapat diganti.')
@@ -111,7 +111,7 @@ def delete(c, article_id, expected_version, expected_item_updated, actor):
     with atomic(c):
         prior = inventory.article(c, article_id)
         if prior['version'] != expected_version:
-            raise ValueError('Barang berubah. Muat ulang Daftar barang.')
+            raise ValueError('Barang berubah. Muat ulang Stok barang.')
         if prior['kind'] != 'product' or prior['production_item_id'] is None:
             raise ValueError('Gunakan status Nonaktif untuk bahan, afal, atau barang yang belum terhubung.')
         remaining = inventory.balance(c, prior)

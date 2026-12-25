@@ -123,7 +123,7 @@ def session(request: Request):
 def monitoring(request: Request):
     user = session(request)
     if user['role'] not in MONITORING_ROLES:
-        raise HTTPException(403, 'Akun Inventory Control hanya dapat mengakses Produksi dan Persediaan.')
+        raise HTTPException(403, 'Akun Inventory Control hanya dapat mengakses Produksi dan Stok.')
     return user
 
 

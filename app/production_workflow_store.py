@@ -128,8 +128,12 @@ def audit(c, identity, limit=100, offset=0):
         'SELECT * FROM workflow_audit WHERE document_id=? ORDER BY version DESC LIMIT ? OFFSET ?', (identity, limit, offset))]
 
 
+# 'stock' is every document recorded for stock itself: all kinds except copies of production reports.
+STOCK_ONLY = 'stock'
+
+
 def filter_sql(kind=None, status=None, start_day=None, end_day=None, shift_number=None, product_id=None):
-    if kind not in (None, *schema.DOCUMENT_KINDS) or status not in (None, 'draft', 'posted', 'cancelled'):
+    if kind not in (None, STOCK_ONLY, *schema.DOCUMENT_KINDS) or status not in (None, 'draft', 'posted', 'cancelled'):
         raise ValueError('Filter dokumen tidak valid.')
     if shift_number is not None and (type(shift_number) is not int or not 1 <= shift_number <= 3):
         raise ValueError('Shift tidak valid.')
@@ -141,9 +145,9 @@ def filter_sql(kind=None, status=None, start_day=None, end_day=None, shift_numbe
     if start_day and end_day and start_day > end_day:
         raise ValueError('Rentang tanggal terbalik.')
     clauses = tuple((clause, value) for clause, value in (
-        ('kind=?', kind), ('status=?', status), ('day>=?', start_day), ('day<=?', end_day),
+        ('kind!=?' if kind == STOCK_ONLY else 'kind=?', 'production' if kind == STOCK_ONLY else kind), ('status=?', status), ('day>=?', start_day), ('day<=?', end_day),
         ("json_extract(payload,'$.shift_number')=?", shift_number),
-        ("EXISTS (SELECT 1 FROM json_each(payload,'$.lines') WHERE json_extract(value,'$.role')='output' AND json_extract(value,'$.article_id')=?)", product_id),
+        ("EXISTS (SELECT 1 FROM json_each(payload,'$.lines') WHERE json_extract(value,'$.role') IN ('output','adjustment') AND json_extract(value,'$.article_id')=?)", product_id),
     ) if value is not None)
     return ' AND '.join(clause for clause, _ in clauses) or '1=1', tuple(value for _, value in clauses)
 

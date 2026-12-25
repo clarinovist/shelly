@@ -136,3 +136,21 @@ def test_movement_history_matches_the_dashboard_endpoint(client, headers, admin,
     assert mine == client.get(f'{WORKFLOW}/stock/{warehouse.fin_a}/movements?limit=1').json()
     assert mine['total'] == 2 and mine['rows'][0]['kind'] == 'adjustment' and mine['rows'][0]['quantity'] == '7'
     assert client.get(f'{GUDANG}/stock/{warehouse.fin_a}/movements?limit=101').status_code == 422
+
+
+def test_stock_listing_leaves_out_copies_of_production_reports(client, headers, admin, warehouse):
+    from app import production_workflow_store as store
+    adjust(client, headers, warehouse.fin_a, '20', '15')
+    ship(client, headers, warehouse.fin_b, '2')
+    with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        store.create(c, {'kind': 'production', 'day': '2026-09-19', 'shift_number': 1, 'lines': [
+            {'article_id': warehouse.fin_a, 'role': 'output', 'quantity': '7'}]}, 'web:admin', 'production-copy-0001')
+    assert client.get(f'{WORKFLOW}/documents').json()['total'] == 3
+    listing = client.get(f'{WORKFLOW}/documents?kind=stock').json()
+    assert listing['total'] == 2 and {r['kind'] for r in listing['rows']} == {'adjustment', 'shipment'}
+    exported = list(csv.reader(io.StringIO(client.get(f'{WORKFLOW}/export?kind=stock').text.lstrip(BOM))))
+    assert {r[2] for r in exported[1:]} == {'adjustment', 'shipment'}
+    one = client.get(f'{WORKFLOW}/documents?kind=stock&product_id={warehouse.fin_a}').json()
+    assert [r['kind'] for r in one['rows']] == ['adjustment']  # filter barang juga menemukan penyesuaian
+    assert client.get(f'{WORKFLOW}/recap?kind=stock').status_code == 422

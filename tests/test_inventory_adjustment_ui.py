@@ -24,6 +24,7 @@ const view_ = context.workflowView;
 console.log(JSON.stringify({
   kinds: view_.kinds, roles: view_.roles, summary: view_.adjustmentSummary(row),
   signed: ['-2.5', '3', '0', '1.25', null].map(value => view_.signed(value)),
+  stock: [['1250', 'kg'], ['1234567.000125', 'kg'], ['0', 'kg'], [null, 'kg'], ['5', '<b>']].map(([value, unit]) => view_.stockAmount(value, unit)),
 }));
 """
 
@@ -46,10 +47,10 @@ def test_view_labels_cover_the_adjustment_kind_and_role():
     assert "adjustment:'Penyesuaian'" in text
 
 
-def test_all_transactions_filter_offers_adjustments_but_nothing_creates_documents():
+def test_moves_filter_offers_adjustments_but_nothing_creates_documents():
     doc = view()
     filter_kind = [n.attrs.get('value') for n in doc.by_id('wf-filter-kind').walk() if n.tag == 'option']
-    assert filter_kind == ['', 'receipt', 'production', 'shipment', 'adjustment']
+    assert filter_kind == ['stock', 'receipt', 'shipment', 'adjustment', 'production']
     assert 'Penyesuaian Stok' in doc.by_id('wf-filter-kind').text
     nodes = list(doc.root.walk())
     assert not [n for n in nodes if any(name in n.attrs for name in ('data-wf-kind', 'data-wf-quick'))]
@@ -100,3 +101,12 @@ def test_view_labels_and_signed_quantities_execute_correctly():
         assert expected in summary
     assert '<b>' not in summary and '<img' not in summary
     assert '&lt;img src=x onerror=alert(1)&gt;' in summary and 'undefined' not in summary
+
+
+def test_stock_amounts_carry_their_unit_and_never_turn_unknown_into_zero():
+    known, precise, empty, unknown, hostile = rendered()['stock']
+    assert '1.250 kg' in known and '<strong' in known
+    assert '1.234.567,000125 kg' in precise
+    assert '0 kg' in empty
+    assert 'Belum diketahui' in unknown and not re.search(r'\d', re.sub(r'<[^>]*>', '', unknown))
+    assert '<b>' not in hostile and '&lt;b&gt;' in hostile

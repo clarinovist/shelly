@@ -1,4 +1,4 @@
-"""Static contracts: the dashboard's Persediaan workspace is history-only (no document writing paths)."""
+"""Static contracts: the dashboard's Stok workspace is history-only (no document writing paths)."""
 import re
 from pathlib import Path
 
@@ -59,13 +59,21 @@ def test_history_listeners_are_wired_once():
         assert text.count(wiring) == 1, wiring
 
 
-def test_every_role_lands_on_the_history_list_without_operator_shortcuts():
+def test_every_role_lands_on_the_stock_list_without_operator_shortcuts():
     text = source('production-workflow.js')
     assert 'operatorMode' not in text and 'wf-operator-home' not in text
     assert 'canWrite' not in text
-    assert "tab('receipt',false)" in text
+    assert "tab('stock',false)" in text
+
+
+def test_date_and_catalog_context_open_the_matching_section():
+    text = source('production-workflow.js')
+    assert "if(context.catalog)tab('stock')" in text
+    assert "showMoves({kind:'stock',start_day:context.day,end_day:context.day})" in text
+    assert "shift_number:kind==='production'?$('wf-filter-shift').value:''" in text
 
 
 def test_page_description_points_input_to_the_warehouse_app():
     line = next(l for l in source('app.js').splitlines() if l.lstrip().startswith('inventory:'))
-    assert 'Riwayat' in line and 'Aplikasi Gudang' in line
+    assert "['Stok', 'Stok'," in line
+    assert 'riwayat keluar masuk' in line and 'Aplikasi Gudang' in line

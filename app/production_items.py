@@ -114,8 +114,18 @@ def cancel(c, start, expected_version, reason, actor, now=None):
     return dict(c.execute('SELECT * FROM production_hours WHERE start=?', (start,)).fetchone())
 
 
-def history(c, start_day, end_day, operator_id=None, item_id=None, status='all', reporter_id=None, limit=25, offset=0):
-    """Actual records only. Own-report scope uses original reporter, not last editor."""
+# Normalize identities without rewriting old records or their audit/foreign keys.
+HISTORY_RECORDS = '''WITH records AS (
+        SELECT 'legacy:' || start AS record_ref, NULL AS entry_id, start,period_end,schedule_id,
+            shift_number,operational_day,device,grams,version,actor,source,updated,operator_id,
+            operator_name,reported_by,status,NULL AS created FROM production_hours
+        UNION ALL
+        SELECT 'entry:' || id,id,start,period_end,schedule_id,shift_number,operational_day,device,
+            grams,version,actor,source,updated,operator_id,operator_name,reported_by,status,created
+        FROM production_shift_entries) '''
+
+
+def _history_range(start_day, end_day):
     try:
         if not all(isinstance(d, str) and re.fullmatch(r'\d{4}-\d{2}-\d{2}', d) for d in (start_day, end_day)):
             raise ValueError()
@@ -126,18 +136,14 @@ def history(c, start_day, end_day, operator_id=None, item_id=None, status='all',
         end = int(datetime.combine(last+timedelta(days=1), datetime.min.time(), TZ).timestamp())
     except (ValueError, TypeError, OverflowError):
         raise Error('Pilih rentang tanggal valid, maksimal 366 hari.')
-    if status not in ('all', 'active', 'cancelled') or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 100000:
+    return start, end
+
+
+def _history_scope(start_day, end_day, operator_id, item_id, status, reporter_id):
+    """Shared WHERE clause, so the list and its totals can never cover different records."""
+    start, end = _history_range(start_day, end_day)
+    if status not in ('all', 'active', 'cancelled'):
         raise Error('Filter atau halaman riwayat tidak valid.')
-    from . import production_entries as entries
-    # Normalize identities without rewriting old records or their audit/foreign keys.
-    records = '''WITH records AS (
-        SELECT 'legacy:' || start AS record_ref, NULL AS entry_id, start,period_end,schedule_id,
-            shift_number,operational_day,device,grams,version,actor,source,updated,operator_id,
-            operator_name,reported_by,status,NULL AS created FROM production_hours
-        UNION ALL
-        SELECT 'entry:' || id,id,start,period_end,schedule_id,shift_number,operational_day,device,
-            grams,version,actor,source,updated,operator_id,operator_name,reported_by,status,created
-        FROM production_shift_entries) '''
     where, params = ['r.start>=?', 'r.start<?'], [start, end]
     for key, value in (('operator_id', operator_id), ('item_id', item_id)):
         if value is not None:
@@ -157,9 +163,26 @@ def history(c, start_day, end_day, operator_id=None, item_id=None, status='all',
         prefix = f'telegram:{reporter_id}'
         where.append('(r.reported_by=? OR substr(r.reported_by,1,?)=?)')
         params.extend([prefix, len(prefix)+2, prefix+' ('])
-    clause = ' AND '.join(where)
-    total = c.execute(records+'SELECT COUNT(*) FROM records r WHERE '+clause, params).fetchone()[0]
-    rows = [dict(r) for r in c.execute(records+'SELECT r.* FROM records r WHERE '+clause+' ORDER BY r.start DESC,r.entry_id DESC,r.record_ref DESC LIMIT ? OFFSET ?', [*params, limit, offset])]
+    return ' AND '.join(where), params
+
+
+def history_totals(c, start_day, end_day, operator_id=None, item_id=None, status='all', reporter_id=None):
+    """Kg per production day over every matching record; cancelled input never counts."""
+    clause, params = _history_scope(start_day, end_day, operator_id, item_id, status, reporter_id)
+    rows = c.execute(HISTORY_RECORDS + '''SELECT COALESCE(r.operational_day,date(r.start,'unixepoch','+7 hours')) AS day,
+        SUM(r.grams) AS grams, COUNT(*) AS entries FROM records r
+        WHERE r.status='active' AND ''' + clause + ' GROUP BY 1 ORDER BY 1 DESC', params).fetchall()
+    return {'days': [dict(r) for r in rows], 'grams': sum(r['grams'] for r in rows), 'entries': sum(r['entries'] for r in rows)}
+
+
+def history(c, start_day, end_day, operator_id=None, item_id=None, status='all', reporter_id=None, limit=25, offset=0):
+    """Actual records only. Own-report scope uses original reporter, not last editor."""
+    if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 100000:
+        raise Error('Filter atau halaman riwayat tidak valid.')
+    from . import production_entries as entries
+    clause, params = _history_scope(start_day, end_day, operator_id, item_id, status, reporter_id)
+    total = c.execute(HISTORY_RECORDS+'SELECT COUNT(*) FROM records r WHERE '+clause, params).fetchone()[0]
+    rows = [dict(r) for r in c.execute(HISTORY_RECORDS+'SELECT r.* FROM records r WHERE '+clause+' ORDER BY r.start DESC,r.entry_id DESC,r.record_ref DESC LIMIT ? OFFSET ?', [*params, limit, offset])]
     for row in rows:
         row['items'] = entries.lines(c,row['entry_id']) if row['entry_id'] is not None else record_lines(c, row['start'])
     return {'rows': rows, 'total': total, 'limit': limit, 'offset': offset}

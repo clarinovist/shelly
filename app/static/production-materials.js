@@ -1,14 +1,14 @@
 'use strict';
 window.createWorkflowMaterials = function(onChange) {
   const openings=createInventoryOpenings(onChange);
-  let rows=[], editing=null, sequence=0, movementSequence=0, selectedStock=null, baseline='', selectedLink=null, currentKind='material', balances=[];
+  let rows=[], editing=null, sequence=0, movementSequence=0, selectedStock=null, baseline='', selectedLink=null, balances=[];
   const admin=()=>state.user?.role==='admin';
   const kinds={material:'Bahan baku',product:'Barang jadi',afal:'Afal'};
   const table=adminTables.create('wf-catalog-list',{
-    label:'Barang',columns:['Nama / kode','Jenis','Stok sekarang','Satuan / status','Aksi'],
+    label:'Barang',columns:['Nama / kode','Sisa stok','Jenis','Satuan / status','Aksi'],
     search:r=>`${r.code} ${r.name}`,status:r=>r.active?'active':'inactive',filters:[['active','Aktif'],['inactive','Nonaktif']],
     empty:'Belum ada barang. Daftarkan identitas terlebih dahulu; stok tidak ditambahkan otomatis.',
-    cells:r=>[`<strong>${esc(r.name)}</strong><small>${esc(r.code||'Kode otomatis saat disimpan')}${r.production_item_id?' · Item #'+r.production_item_id:''}</small>`,esc(kinds[r.kind]),esc(workflowView.quantity(balances.find(s=>s.id===r.id)?.balance??null).replace('Belum diukur','Belum diketahui')),`${esc(r.unit||'Belum direkonsiliasi')}<small>${r.active?'Aktif':'Nonaktif'}${r.needs_code?' · simpan untuk transaksi':''}</small>`,admin()?`<div class="admin-row-actions"><button class="button" type="button" data-wf-article="${esc(r.catalog_key)}">${r.needs_code?'Buat kode otomatis':'Ubah'}</button>${r.production_item_id?`<button class="button danger-button" type="button" data-wf-delete="${esc(r.catalog_key)}">Hapus</button>`:''}${r.id?`<button class="button" type="button" data-wf-stock="${r.id}">Kartu stok</button><button class="button" type="button" data-wf-opening="${r.id}">Saldo awal</button>`:''}</div>`:r.id?`<button class="button" type="button" data-wf-stock="${r.id}">Kartu stok</button><button class="button" type="button" data-wf-opening="${r.id}">Saldo awal</button>`:'Hanya baca'],
+    cells:r=>[`<strong>${esc(r.name)}</strong><small>${esc(r.code||'Kode otomatis saat disimpan')}${r.production_item_id?' · Item #'+r.production_item_id:''}</small>`,workflowView.stockAmount(balances.find(s=>s.id===r.id)?.balance??null,r.unit),esc(kinds[r.kind]),`${esc(r.unit||'Belum direkonsiliasi')}<small>${r.active?'Aktif':'Nonaktif'}${r.needs_code?' · simpan untuk transaksi':''}</small>`,admin()?`<div class="admin-row-actions"><button class="button" type="button" data-wf-article="${esc(r.catalog_key)}">${r.needs_code?'Buat kode otomatis':'Ubah'}</button>${r.production_item_id?`<button class="button danger-button" type="button" data-wf-delete="${esc(r.catalog_key)}">Hapus</button>`:''}${r.id?`<button class="button" type="button" data-wf-stock="${r.id}">Kartu stok</button><button class="button" type="button" data-wf-opening="${r.id}">Saldo awal</button>`:''}</div>`:r.id?`<button class="button" type="button" data-wf-stock="${r.id}">Kartu stok</button><button class="button" type="button" data-wf-opening="${r.id}">Saldo awal</button>`:'Hanya baca'],
   });
   const value=()=>JSON.stringify(['name','kind','active','link'].map(key=>{
     const input=$('wf-article-'+key);return input.type==='checkbox'?input.checked:input.value;
@@ -45,20 +45,15 @@ window.createWorkflowMaterials = function(onChange) {
     for(const key of ['kind','name','active','link'])$('wf-article-'+key).disabled=false;
     $('wf-article-save').textContent='Simpan barang';$('wf-article-feedback').textContent='';linkChoices();baseline=value();
   }
-  function newArticle(){if(!admin()||!replaceAllowed())return;reset();$('wf-article-kind').value=currentKind||'material';linkChoices();baseline=value();showEditor();}
-  function setKind(kind){
-    if(currentKind!==kind){hideEditor(false);table.reset();}
-    currentKind=kind;table.set(rows.filter(r=>!kind||r.kind===kind));
-    $('wf-catalog-title').textContent=kind==='material'?'Bahan Baku':kind==='product'?'Barang Jadi':'Semua barang & afal';
-    $('wf-article-create').textContent=kind==='material'?'+ Bahan baku':kind==='product'?'+ Barang jadi':'+ Barang baru';
-  }
+  function newArticle(){if(!admin()||!replaceAllowed())return;reset();showEditor();}
   function render(values,stock){
-    rows=values;balances=stock;table.set(rows.filter(r=>!currentKind||r.kind===currentKind));
+    rows=values;balances=stock;
+    $('wf-catalog-list').classList.toggle('single-kind',new Set(rows.map(r=>r.kind)).size<2); // Jenis column only when it tells rows apart
+    table.set(rows);
     $('wf-article-form').hidden=!admin();$('wf-article-create').hidden=!admin();
     if(!admin()){$('wf-article-editor').hidden=true;$('wf-article-resume').hidden=true;}
     // Do not rebuild the linkage selector of an open/hidden draft on refresh.
     if(!dirty()&&!editing&&$('wf-article-editor').hidden){linkChoices();baseline=value();}
-    $('wf-stock-list').innerHTML=stock.map(r=>`<tr><th>${esc(r.code)}<br>${esc(r.name)}</th><td>${esc(kinds[r.kind])}</td><td>${esc(r.unit||'Belum direkonsiliasi')}</td><td>${r.balance===null?'Belum diketahui':esc(r.balance.replace('.',','))}</td><td><button class="button" type="button" data-wf-stock="${r.id}">Kartu stok</button></td></tr>`).join('')||'<tr><td colspan="5" class="empty-state"><div class="empty-state-body">Belum ada barang. Saldo awal tidak diasumsikan nol.</div></td></tr>';
   }
   const movementPages=listWorkspaces.pager(['wf-movement-pages'],value=>loadMovements(selectedStock,value),{label:'mutasi',limit:10,sizes:[10,25,50],hideSinglePage:true});
   async function loadMovements(identity,pagination={limit:10,offset:0}){
@@ -72,7 +67,7 @@ window.createWorkflowMaterials = function(onChange) {
       movementPages.update(data);
     }catch(e){if(user===state.user&&ticket===movementSequence)$('wf-movements').textContent=e.message;}
   }
-  for(const id of ['wf-stock-list','wf-catalog-list'])$(id).addEventListener('click',event=>{const button=event.target.closest('[data-wf-stock]');if(button)loadMovements(Number(button.dataset.wfStock));});
+  $('wf-catalog-list').addEventListener('click',event=>{const button=event.target.closest('[data-wf-stock]');if(button)loadMovements(Number(button.dataset.wfStock));});
   $('wf-catalog-list').addEventListener('click',event=>{const button=event.target.closest('[data-wf-opening]');if(!button)return;const row=balances.find(s=>s.id===Number(button.dataset.wfOpening));if(row)openings.open(row,button);});
   $('wf-catalog-list').addEventListener('click',async event=>{
     const button=event.target.closest('[data-wf-article],[data-wf-delete]');if(!button||!admin()||!replaceAllowed())return;
@@ -123,5 +118,5 @@ window.createWorkflowMaterials = function(onChange) {
     }catch(e){if(user===state.user&&ticket===sequence)$('wf-article-feedback').textContent=e.message+' Periksa daftar sebelum mengulang.';}
     finally{if(user===state.user&&ticket===sequence)$('wf-article-fields').disabled=false;}
   });
-  return {render,setKind,setOpeningReady:openings.setReady,clear(){openings.reset();currentKind='material';balances=[];++sequence;++movementSequence;selectedStock=null;$('wf-movements-panel').hidden=true;$('wf-movements').textContent='';rows=[];reset();hideEditor(false);$('wf-article-fields').disabled=false;table.reset();$('wf-stock-list').textContent='';}};
+  return {render,setOpeningReady:openings.setReady,clear(){openings.reset();balances=[];++sequence;++movementSequence;selectedStock=null;$('wf-movements-panel').hidden=true;$('wf-movements').textContent='';rows=[];reset();hideEditor(false);$('wf-article-fields').disabled=false;table.reset();}};
 };

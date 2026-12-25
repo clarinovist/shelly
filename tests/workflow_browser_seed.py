@@ -1,13 +1,15 @@
-"""Disposable-database fixtures for the history-only Persediaan browser harnesses.
+"""Disposable-database fixtures for the history-only Stok browser harnesses.
 
 Everything here writes to the throw-away SQLite created by run-production-workflow-browser.py,
 never to the application's data directory. Documents are created through the same store and
 warehouse-app functions the product uses, so the browser only has to read them.
 """
 import time
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 from app import gudang, production_entries, production_goods as goods, production_inventory as inventory
+from app import production_shifts
 from app import production_openings as openings, production_workflow_store as store
 
 FIXTURE_ACTOR = 'web:fixture'
@@ -15,6 +17,7 @@ WAREHOUSE_USER = 'admin-gudang'
 XSS = '<img src=x onerror=alert(1)>'
 PAGINATION_RECEIPTS = 7
 AUDIT_REVISIONS = 11
+REPORT_PAGINATION_INPUTS = 12
 
 
 def context(day, item, period, schedule_id):
@@ -91,6 +94,24 @@ def manpro(c, ctx):
         draft(c, f'manpro-pages-{number:04}', 'production', ctx.day,
               [line(product['id'], 'output', '1'), line(primary['id'], 'material', '2')],
               shift_number=2, afal_kg=None if number == 0 else '0.1')
+    manpro_reports(c, ctx)
+
+
+def report(c, ctx, day, shift, grams, key):
+    period = production_shifts.resolve(c, day, shift, ctx.schedule_id, allow_running=True)  # today's shift 1 may be running
+    return production_entries.create(c, period, grams, FIXTURE_ACTOR, 'web', key, operator_id=1,
+                                     items=[{'item_id': ctx.item['id'], 'grams': grams}])
+
+
+def manpro_reports(c, ctx):
+    """Report history for the totals: two days, more than one page of 10, and one cancelled input."""
+    for number in range(REPORT_PAGINATION_INPUTS):
+        report(c, ctx, ctx.day, 2, 1000, f'manpro-report-{number:04}')
+    today = (date.fromisoformat(ctx.day) + timedelta(days=1)).isoformat()
+    for number in range(2):
+        report(c, ctx, today, 1, 5000, f'manpro-today-{number:04}')
+    gone = report(c, ctx, ctx.day, 2, 100000, 'manpro-report-cancelled')
+    production_entries.revise(c, gone['id'], gone['grams'], FIXTURE_ACTOR, gone['version'], 'Batal fixture', cancel=True)
 
 
 def telegram(c, ctx):
