@@ -300,7 +300,7 @@ function renderDailyAverage(summary, prefix, billing) {
     if (!p) return empty;
     const kg = p.kg == null ? '—' : `<strong>${num(p.kg, 0)} kg</strong>`;
     const shifts = [p.missing_shifts ? `${p.reported_shifts}/${p.expected_shifts} shift dilaporkan` : '',
-      p.provisional && p.ratio_ready ? 'Sementara (shift berjalan belum masuk kg)' : ''].filter(Boolean).join(' · ');
+      p.ratio_ready ? `Rp/kg & kWh/kg dari ${p.ratio_shifts} shift` : ''].filter(Boolean).join(' · ');
     return `<td>${kg}${monthNote(shifts)}</td><td>${money(p.rp_per_kg)}</td>${efficiencyCell(p)}`;
   }
 

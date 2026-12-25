@@ -210,9 +210,9 @@ def summarize(rows):
 # shift itu sendiri, sama dengan halaman Produksi, sehingga shift malam yang
 # melewati tengah malam tidak dibagi dengan kWh hari kalender yang salah.
 # Rasio harian hanya diberikan bila setiap shift hari itu sudah selesai,
-# dilaporkan, tidak dibatalkan, dan energinya lengkap. Bulanan memakai biaya
-# bulan kalender dibagi kg shift yang mulai di bulan itu, hanya bila semua
-# shift yang selesai sudah dilaporkan.
+# dilaporkan, tidak dibatalkan, dan energinya lengkap. Bulanan memakai energi
+# dan kg dari shift yang selesai dan dilaporkan saja, sama dengan rasio total
+# halaman Produksi; shift libur atau tanpa laporan tidak ikut di kedua sisi.
 
 HISTORY_SCOPE = 'Listrik seluruh pabrik / kg pelet jadi baik'
 
@@ -294,12 +294,16 @@ def _month_kg(c):
     return totals
 
 
-def _reported_shift_starts(c, month):
+def _reported_shifts(c, month):
+    """[{start, end, kg}] for every shift of the month with an active report."""
     rows = c.execute(
-        "SELECT start FROM production_shift_entries WHERE status='active' AND substr(operational_day,1,7)=? "
-        "UNION SELECT start FROM production_hours WHERE status='active' AND schedule_id IS NOT NULL "
-        "AND substr(operational_day,1,7)=?", (month, month)).fetchall()
-    return {r['start'] for r in rows}
+        "SELECT start, MAX(period_end) AS period_end, SUM(grams) AS grams FROM ("
+        "SELECT start, period_end, grams FROM production_shift_entries "
+        "WHERE status='active' AND substr(operational_day,1,7)=? "
+        "UNION ALL SELECT start, period_end, grams FROM production_hours "
+        "WHERE status='active' AND schedule_id IS NOT NULL AND substr(operational_day,1,7)=?) "
+        "GROUP BY start ORDER BY start", (month, month)).fetchall()
+    return [{'start': r['start'], 'end': r['period_end'], 'kg': r['grams'] / 1000} for r in rows]
 
 
 def _finished_shifts(c, month, now):
@@ -314,30 +318,36 @@ def _finished_shifts(c, month, now):
     return starts
 
 
-def history_month_summary(c, month, energy, kg_row, now, config):
-    """Month cost / month kg, only when every finished shift is reported and every day priced.
+def _month_ratio(c, device, reported, now, config):
+    """Ratio of sums over finished, reported shifts whose energy is complete.
 
-    An unreported shift keeps its electricity in the month cost but not its kg,
-    which would overstate Rp/kg; such months show kg and the shift count only.
-    The ongoing month is marked provisional: the running shift has cost, no kg yet.
+    Each shift brings its own energy window, so holidays and unreported shifts
+    are left out of both sides instead of inflating Rp/kg.
     """
-    kg = kg_row['grams'] / 1000 if kg_row else None
+    finished = [s for s in reported if s['end'] <= now]
+    measured = [s | production.interval_energy(c, device, s['start'], s['end'], config) for s in finished]
+    usable = [s for s in measured if s['complete']]
+    kg, kwh = sum(s['kg'] for s in usable), sum(s['kwh'] for s in usable)
+    priced = bool(usable) and all(s['cost'] is not None for s in usable)
+    cost = sum(s['cost'] for s in usable) if priced else None
+    ratio = production.metrics(kg, kwh, cost, bool(usable))
+    return {'ratio_ready': bool(kg), 'ratio_shifts': len(usable),
+            'rp_per_kg': ratio['rp_per_kg'], 'kwh_per_kg': ratio['kwh_per_kg']}
+
+
+def history_month_summary(c, device, month, kg_row, now, config):
+    """Month kg and shift counts, with ratios from the reported shifts only."""
     expected = _finished_shifts(c, month, now)
-    reported = _reported_shift_starts(c, month)
-    missing = len(expected - reported)
-    cost, kwh = energy.get('cost'), energy.get('kwh')
-    ready = bool(kg) and not missing and not energy.get('unpriced_days')
-    kwh_per_kg = kwh / kg if ready and kwh else None
+    reported = _reported_shifts(c, month)
+    reported_starts = {s['start'] for s in reported}
+    ratio = _month_ratio(c, device, reported, now, config)
     return {
-        'kg': kg,
+        'kg': kg_row['grams'] / 1000 if kg_row else None,
         'expected_shifts': len(expected),
-        'reported_shifts': len(expected & reported),
-        'missing_shifts': missing,
-        'ratio_ready': ready,
-        'provisional': bool(energy.get('ongoing')),
-        'rp_per_kg': cost / kg if ready and cost is not None else None,
-        'kwh_per_kg': kwh_per_kg,
-        'rating': efficiency_rating(kwh_per_kg, config),
+        'reported_shifts': len(expected & reported_starts),
+        'missing_shifts': len(expected - reported_starts),
+        **ratio,
+        'rating': efficiency_rating(ratio['kwh_per_kg'], config),
     }
 
 
@@ -346,4 +356,4 @@ def history_months(c, device, months, now, config):
     if not history_factory_meter(c, device):
         return [m | {'production': None} for m in months]
     kg = _month_kg(c)
-    return [m | {'production': history_month_summary(c, m['month'], m, kg.get(m['month']), now, config)} for m in months]
+    return [m | {'production': history_month_summary(c, device, m['month'], kg.get(m['month']), now, config)} for m in months]

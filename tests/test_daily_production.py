@@ -83,26 +83,47 @@ def test_other_meter_gets_no_production(client):
         assert shifts.history_months(c, 'meter2', months, AFTER_DAY, config)[0]['production'] is None
 
 
-def test_month_with_missing_shift_shows_kg_but_no_ratio(client):
+def test_month_ratio_uses_only_reported_shift_windows(client):
+    # Shift malam (60 kWh) belum dilaporkan: listriknya tidak boleh ikut rasio.
     months = [{'month': '2026-09', 'cost': 300000, 'kwh': 200}]
     with db.connect() as c:
-        factory(c, night_kg=None)
-        result = shifts.history_months(c, 'meter1', months, AFTER_DAY, {})
+        config = factory(c, night_kg=None)
+        result = shifts.history_months(c, 'meter1', months, AFTER_DAY, config)
     assert 'production' not in months[0]  # input rows are not mutated
     p = result[0]['production']
-    assert p['kg'] == 1000 and p['rp_per_kg'] is None and p['kwh_per_kg'] is None
-    assert (p['expected_shifts'], p['reported_shifts'], p['missing_shifts']) == (2, 1, 1)
+    assert p['kg'] == 1000 and p['kwh_per_kg'] == 120 / 1000 and p['rp_per_kg'] == 120 * 1500 / 1000
+    assert (p['expected_shifts'], p['reported_shifts'], p['missing_shifts'], p['ratio_shifts']) == (2, 1, 1, 1)
 
 
 def test_month_ratio_when_all_shifts_reported(client):
-    months = [{'month': '2026-09', 'cost': 300000, 'kwh': 200, 'ongoing': False, 'unpriced_days': 0}]
+    months = [{'month': '2026-09', 'cost': 300000, 'kwh': 200}]
     with db.connect() as c:
-        factory(c)
-        p = shifts.history_months(c, 'meter1', months, AFTER_DAY, {})[0]['production']
-        unpriced = shifts.history_months(c, 'meter1', [months[0] | {'unpriced_days': 1}], AFTER_DAY, {})
-    assert p['kg'] == 1500 and p['rp_per_kg'] == 200 and p['kwh_per_kg'] == 200 / 1500
-    assert p['ratio_ready'] and not p['provisional']
-    assert unpriced[0]['production']['rp_per_kg'] is None
+        config = factory(c)
+        p = shifts.history_months(c, 'meter1', months, AFTER_DAY, config)[0]['production']
+        no_tariff = shifts.history_months(c, 'meter1', months, AFTER_DAY, config | {'tariff': None})[0]['production']
+    assert p['kg'] == 1500 and p['kwh_per_kg'] == 180 / 1500 and p['rp_per_kg'] == 180 * 1500 / 1500
+    assert p['ratio_ready'] and p['ratio_shifts'] == 2
+    assert no_tariff['rp_per_kg'] is None and no_tariff['kwh_per_kg'] == 180 / 1500
+
+
+def test_month_ratio_skips_running_and_incomplete_energy_shifts(client):
+    months = [{'month': '2026-09', 'cost': 1, 'kwh': 1}]
+    with db.connect() as c:
+        config = factory(c)
+        running = shifts.history_months(c, 'meter1', months, stamp('2026-09-17T20:00'), config)[0]['production']
+        c.execute('DELETE FROM energy_intervals WHERE start=?', (stamp('2026-09-17T19:00'),))
+        gap = shifts.history_months(c, 'meter1', months, AFTER_DAY, config)[0]['production']
+    for p in (running, gap):
+        assert p['ratio_shifts'] == 1 and p['kwh_per_kg'] == 120 / 1000
+
+
+def test_month_without_reports_has_no_ratio(client):
+    with db.connect() as c:
+        config = factory(c)
+        c.execute("UPDATE production_hours SET status='cancelled'")
+        c.execute("UPDATE production_shift_entries SET status='cancelled'")
+        p = shifts.history_months(c, 'meter1', [{'month': '2026-09', 'cost': 1, 'kwh': 1}], AFTER_DAY, config)[0]['production']
+    assert p['kg'] is None and not p['ratio_ready'] and p['rp_per_kg'] is None and p['kwh_per_kg'] is None
 
 
 def test_cancelled_shift_hides_daily_ratio(client):
@@ -150,7 +171,7 @@ def test_day_and_month_carry_rating_only_with_ratio(client):
         day = shifts.history_by_day(c, 'meter1', DAY, DAY, config, AFTER_DAY)[DAY]
         months = shifts.history_months(c, 'meter1', [{'month': '2026-09', 'cost': 1, 'kwh': 300}], AFTER_DAY, config)
     assert day['kwh_per_kg'] == .12 and day['rating'] == 'attention'
-    assert months[0]['production']['kwh_per_kg'] == .2 and months[0]['production']['rating'] == 'wasteful'
+    assert months[0]['production']['kwh_per_kg'] == .12 and months[0]['production']['rating'] == 'attention'
     with db.connect() as c:
         partial = shifts.history_by_day(c, 'meter1', DAY, DAY, config, stamp('2026-09-17T20:00'))[DAY]
     assert partial['rating'] is None
