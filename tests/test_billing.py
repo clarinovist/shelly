@@ -214,3 +214,18 @@ def test_api_dashboard_history_csv_and_legacy_client(client, monkeypatch):
     assert client.put('/shelly/api/settings', json={'site_name': 'Test', 'tariff_mode': 'flat'}, headers=headers).status_code == 200
     assert db.settings()['tariff_wbp'] == 2000  # retained for switching back
     assert client.get('/shelly/api/dashboard').json()['totals']['month_cost'] == 1800
+
+
+@pytest.mark.parametrize('schedule', [('17:00', '22:00'), ('22:00', '05:00'), ('00:00', '06:30')])
+def test_single_band_shortcut_matches_exact_split(schedule):
+    """Jalur cepat harus identik dengan pembagian lengkap, termasuk di sekitar batas."""
+    config = CONFIG | {'wbp_start': schedule[0], 'wbp_end': schedule[1]}
+    edges = [ts(f'{hour:02d}:{minute:02d}:00') for hour in (0, 5, 6, 12, 17, 22, 23) for minute in (0, 30, 59)]
+    offsets = (-60, -30.25, -.0005, 0, .0005, 15.5)
+    shortcuts = 0
+    for start in (edge + offset for edge in edges for offset in offsets):
+        for length in (.0004, 30.017, 60, 299.9, 300.5, 7200, 100000):
+            exact = billing._split_allocations(start, start + length, .4321, config)
+            assert billing.allocations(start, start + length, .4321, config) == exact
+            shortcuts += billing._single_allocation(start, start + length, .4321, config) is not None
+    assert shortcuts > 200

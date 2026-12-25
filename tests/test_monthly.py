@@ -1,5 +1,7 @@
 import csv
 import io
+import json
+import time
 from datetime import datetime
 
 import pytest
@@ -156,3 +158,27 @@ def test_monthly_recap_never_invents_months(client):
         # A clock jump backwards cannot loop the generator.
         add_day(c, '2031-01-01', 1, 3600)
         assert recap(c, FLAT, ts('12:00:00', '2026-09-16')) == []
+
+
+def test_startup_warmup_fills_caches_for_the_first_visit(client, monkeypatch):
+    from app import billing, main, production
+    from test_daily_production import AFTER_DAY, DAY, factory
+
+    with db.connect() as c:
+        config = factory(c) | {'tariff_mode': 'tou', 'tariff_lwbp': 1000, 'tariff_wbp': 2000,
+                               'wbp_start': '17:00', 'wbp_end': '22:00'}
+        c.execute('UPDATE settings SET value=? WHERE id=1', (json.dumps(config),))
+        c.execute('DELETE FROM daily')
+        c.execute('INSERT INTO daily VALUES (?,?,?,?,?,?)', ('meter1', DAY, 170, 61200, 0, 0))
+    billing.clear_day_cache()
+    production.clear_interval_cache()
+    monkeypatch.setattr(time, 'time', lambda: AFTER_DAY)
+    main.warm_monthly_cache()
+
+    def cold(*args):
+        raise AssertionError('kunjungan pertama masih menghitung dari awal')
+    monkeypatch.setattr(billing, '_day_parts', cold)
+    monkeypatch.setattr(production, '_interval_parts', cold)
+    login(client, 'viewer')
+    month = client.get('/shelly/api/monthly?device=meter1').json()['months'][0]
+    assert month['production']['kwh_per_kg'] == .12

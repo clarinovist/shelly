@@ -4,7 +4,8 @@ Ledger intervals preserve counter deltas independently of tariff settings. Only
 intervals crossing a boundary need proportional allocation. Missing time detail
 is explicitly unpriced, never fabricated from a daily average.
 """
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from threading import Lock
 
 from .energy import TZ
@@ -14,6 +15,10 @@ from .energy import TZ
 DAY_CACHE_LIMIT = 800
 _day_cache = {}
 _day_cache_lock = Lock()
+
+WIB_OFFSET = 7 * 3600  # Asia/Jakarta does not observe DST.
+DAY_SECONDS = 86400
+BOUNDARY_MARGIN = .001
 
 TARIFF_FIELDS = ('tariff_mode', 'tariff', 'tariff_lwbp', 'tariff_wbp', 'wbp_start', 'wbp_end')
 
@@ -37,6 +42,7 @@ def configured(config):
             and config['wbp_start'] != config['wbp_end'])
 
 
+@lru_cache(maxsize=256)
 def clock_minutes(value):
     hour, minute = map(int, value.split(':'))
     return hour * 60 + minute
@@ -50,9 +56,38 @@ def band_at(ts, config):
     return 'wbp' if peak else 'lwbp'
 
 
+@lru_cache(maxsize=1024)
+def _wib_day(index):
+    return (date(1970, 1, 1) + timedelta(days=index)).isoformat()
+
+
+def _single_allocation(start, end, kwh, config):
+    """The usual ~30 s interval lies inside one day and band; None when it may not.
+
+    Anything touching a boundary is left to the exact split below, so this only
+    skips calendar math whose outcome is already certain.
+    """
+    index, second = divmod(start + WIB_OFFSET, DAY_SECONDS)
+    low, high = second - BOUNDARY_MARGIN, second + (end - start) + BOUNDARY_MARGIN
+    peak_start, peak_end = clock_minutes(config['wbp_start']) * 60, clock_minutes(config['wbp_end']) * 60
+    if low <= 0 or high >= DAY_SECONDS or low <= peak_start <= high or low <= peak_end <= high:
+        return None
+    peak = (peak_start <= second < peak_end if peak_start < peak_end
+            else second >= peak_start or second < peak_end)
+    seconds = end - start
+    return {'day': _wib_day(int(index)), 'band': 'wbp' if peak else 'lwbp',
+            'kwh': kwh * seconds / seconds, 'seconds': seconds,
+            'estimated_seconds': seconds if seconds > 300 else 0}
+
+
 def allocations(start, end, kwh, config):
     if end <= start:
         return []
+    single = _single_allocation(start, end, kwh, config)
+    return [single] if single else _split_allocations(start, end, kwh, config)
+
+
+def _split_allocations(start, end, kwh, config):
     cursor = start
     parts = []
     while cursor < end:

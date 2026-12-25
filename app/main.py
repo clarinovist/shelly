@@ -51,6 +51,16 @@ def background_result(task):
         log.error('Background loop exited (%s)', type(error).__name__)
 
 
+def warm_monthly_cache():
+    """Fill the per-day and per-shift caches so Histori opens quickly after a restart."""
+    now = time.time()
+    with db.connect() as c:
+        config = db.settings(c)
+        for device in [r['id'] for r in c.execute('SELECT id FROM devices ORDER BY id')]:
+            rows = c.execute('SELECT * FROM daily WHERE device=? ORDER BY day', (device,)).fetchall()
+            production_shifts.history_months(c, device, monthly.recap(c, device, rows, now, config), now, config)
+
+
 @asynccontextmanager
 async def lifespan(app):
     db.initialize()
@@ -60,6 +70,7 @@ async def lifespan(app):
     tasks = []
     if os.environ.get('DISABLE_COLLECTOR') != 'true':
         tasks.append(asyncio.create_task(collector.run(stop)))
+        tasks.append(asyncio.create_task(asyncio.to_thread(warm_monthly_cache)))
     if os.environ.get('DISABLE_TELEGRAM_RECEIVER') != 'true' and os.environ.get('DISABLE_COLLECTOR') != 'true':
         tasks.append(asyncio.create_task(telegram_production.run(stop)))
         tasks.append(asyncio.create_task(telegram_menu.run(stop)))
