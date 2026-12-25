@@ -1,4 +1,223 @@
 'use strict';
+// Nilai per shift dan waktu berhenti di atas Laporan produksi; semua angka dari production/ratings.
+(() => {
+  const RATING_NAMES = {excellent:'Excellent', normal:'Normal', poor:'Jelek'};
+  const BAND_COLORS = {stop:'#f3cba8', break:'#dfe5e2'};
+  const UNOBSERVED_NOTE_MINUTES = 5;
+  const GAP_FACTOR = 1.5; // jeda lebih lebar dari ini kali jarak lazim memutus garis
+  const TICK_HOURS = {wide:4, phone:6};
+  let chart = null, bands = [], requestedDay = '', shownDay = '';
+  const written = new Map();
+
+  const clock = ts => date(ts, {day:undefined, month:undefined});
+  const range = span => `${clock(span.start)}–${clock(span.end)}`;
+  const dayText = (day, options) => new Intl.DateTimeFormat('id-ID', {timeZone:'Asia/Jakarta', ...options}).format(new Date(`${day}T00:00:00+07:00`));
+  const amount = value => value == null ? '—' : new Intl.NumberFormat('id-ID', {maximumFractionDigits:1}).format(value);
+  const isRated = rating => Object.hasOwn(RATING_NAMES, rating ?? '');
+  const ratingClass = rating => `rating-${isRated(rating) ? rating : 'none'}`;
+  const ratingName = rating => isRated(rating) ? RATING_NAMES[rating] : 'Belum dinilai';
+  const chip = rating => `<span class="rating-chip ${ratingClass(rating)}">${ratingName(rating)}</span>`;
+  const hasStarted = shift => shift.finished || shift.in_progress;
+
+  function duration(minutes) {
+    if (minutes == null) return '—';
+    const total = Math.round(minutes), hours = Math.floor(total / 60), rest = total % 60;
+    if (!hours) return `${rest} mnt`;
+    return rest ? `${hours} j ${rest} mnt` : `${hours} j`;
+  }
+
+  // Hanya menulis bila berubah, supaya muat ulang 30 detik tidak berkedip atau mereset guliran.
+  function setHtml(id, html) {
+    if (written.get(id) === html) return;
+    $(id).innerHTML = html;
+    written.set(id, html);
+  }
+
+  function energyNote({kwh_per_kg:value, criteria:{target, limit}}) {
+    if (value == null || target == null || limit == null) return '';
+    if (value > limit) return `Di atas batas ${num(limit, 3)}`;
+    return value <= target ? `Sesuai target ${num(target, 3)}` : `Di atas target ${num(target, 3)}`;
+  }
+
+  const perShift = (shifts, value) => shifts.filter(hasStarted)
+    .map(shift => `Shift ${esc(shift.shift_number)}: ${value(shift)}`).join(' · ');
+
+  // Hijau hanya bila sesuai target, cokelat bila melewati batas, selain itu netral.
+  function energyTone({kwh_per_kg:value, criteria:{target, limit}}) {
+    if (value == null || target == null || limit == null) return '';
+    if (value > limit) return 'is-alert';
+    return value <= target ? 'is-good' : '';
+  }
+
+  function figure(label, value, unit, note, tone) {
+    return `<div><dt>${label}</dt><dd><strong>${value}</strong>${unit ? ` <small>${unit}</small>` : ''}</dd><dd class="shift-rating-note ${tone}">${note}</dd></div>`;
+  }
+
+  // ready juga false bila meter pabrik belum dipilih, bukan hanya saat target kosong.
+  function setupNote({criteria:{target, limit}}) {
+    return target == null || limit == null
+      ? 'Nilai belum bisa dihitung: admin perlu mengisi target dan batas kWh/kg di Pengaturan → Energi & biaya.'
+      : 'Nilai belum bisa dihitung: meter pabrik belum dipilih atau belum tersedia. Admin dapat memilihnya di Pengaturan produksi → Telegram & akses pelapor.';
+  }
+
+  function renderSummary(data) {
+    $('shift-rating-setup').hidden = data.ready;
+    $('shift-rating-setup').textContent = data.ready ? '' : setupNote(data);
+    $('shift-rating-day-label').textContent = `Nilai hari produksi ${dayText(data.day, {weekday:'long', day:'numeric', month:'long'})}`;
+    setHtml('shift-rating-day-chip', chip(data.rating));
+    setHtml('shift-rating-figures', [
+      figure('Listrik per kg', num(data.kwh_per_kg, 3), 'kWh/kg', energyNote(data), energyTone(data)),
+      figure('Hasil produksi', amount(data.kg), 'kg', perShift(data.shifts, s => amount(s.kg)), 'is-good'),
+      figure('Berhenti di luar istirahat', duration(data.stop_minutes), '', perShift(data.shifts, s => duration(s.stop_minutes)), 'is-alert'),
+    ].join(''));
+  }
+
+  function shiftState(shift) {
+    if (shift.in_progress) return 'Sedang berjalan';
+    if (!shift.finished) return 'Belum dimulai';
+    if (shift.status === 'cancelled') return 'Laporan dibatalkan';
+    return shift.kg == null ? 'Belum dilaporkan' : '';
+  }
+
+  function stopList(shift) {
+    if (!hasStarted(shift)) return '';
+    if (!shift.stops.length) return '<p class="shift-rating-state">Tidak ada berhenti tercatat.</p>';
+    return `<ul class="shift-rating-stops">${shift.stops.map(stop => `<li>${range(stop)} · ${duration(stop.minutes)}</li>`).join('')}</ul>`;
+  }
+
+  function shiftCard(shift) {
+    const state = shiftState(shift);
+    const unobserved = shift.unobserved_minutes >= UNOBSERVED_NOTE_MINUTES
+      ? `<p class="shift-rating-state is-alert">${Math.round(shift.unobserved_minutes)} mnt tanpa data meter</p>` : '';
+    return `<section class="shift-rating-card"><header><div><h3>Shift ${esc(shift.shift_number)}</h3><p>${range(shift)}</p></div>${chip(shift.rating)}</header>`
+      + (state ? `<p class="shift-rating-state">${state}</p>` : '')
+      + `<dl><div><dt>Hasil</dt><dd>${shift.kg == null ? '—' : amount(shift.kg) + ' kg'}</dd></div><div><dt>kWh/kg</dt><dd>${num(shift.kwh_per_kg, 3)}</dd></div>`
+      + `<div><dt>Berhenti</dt><dd>${hasStarted(shift) ? duration(shift.stop_minutes) : '—'}</dd></div></dl>${stopList(shift)}${unobserved}</section>`;
+  }
+
+  function renderShifts(data) {
+    setHtml('shift-rating-shifts', data.shifts.length ? data.shifts.map(shiftCard).join('')
+      : '<p class="shift-rating-state">Belum ada shift untuk tanggal ini.</p>');
+    const breaks = data.criteria.breaks.map(pair => esc(pair.join('–').replaceAll(':', '.'))).join(' dan ');
+    setHtml('shift-rating-breaks', breaks ? `Waktu berhenti tidak termasuk istirahat ${breaks} WIB.` : '');
+  }
+
+  function historyCell(shift) {
+    if (!shift || shift.kwh_per_kg == null) return '<td><span class="shift-rating-cell is-empty">–<span class="admin-sr-only">Tidak dinilai</span></span></td>';
+    const label = isRated(shift.rating) ? `<span>${ratingName(shift.rating)}</span>` : '<span class="admin-sr-only">Belum dinilai</span>';
+    return `<td><span class="shift-rating-cell ${ratingClass(shift.rating)}"><strong>${num(shift.kwh_per_kg, 3)}</strong>${label}</span></td>`;
+  }
+
+  function renderHistory({history, counts}) {
+    const days = [...history].sort((a, b) => a.day.localeCompare(b.day));
+    const numbers = [...new Set(days.flatMap(d => d.shifts.map(s => s.shift_number)))].sort((a, b) => a - b);
+    setHtml('shift-rating-history-head', `<tr><th scope="col">Shift</th>${days.map(d => `<th scope="col">${dayText(d.day, {day:'numeric', month:'short'})}</th>`).join('')}</tr>`);
+    const rows = numbers.map(number => `<tr><th scope="row">Shift ${esc(number)}</th>${days.map(d => historyCell(d.shifts.find(s => s.shift_number === number))).join('')}</tr>`);
+    setHtml('shift-rating-history-body', rows.join('') || `<tr><td colspan="${days.length + 1}">Belum ada shift pada rentang ini.</td></tr>`);
+    setHtml('shift-rating-counts', Object.keys(RATING_NAMES).map(rating => `<li>${chip(rating)} ${esc(counts[rating])} shift</li>`).join(''));
+  }
+
+  function powerSeries(points) {
+    const steps = points.slice(1).map((p, i) => p.ts - points[i].ts).sort((a, b) => a - b);
+    const usual = steps[Math.floor(steps.length / 2)] || 0;
+    return points.flatMap((p, i) => {
+      const point = {x:p.ts * 1000, y:p.kw};
+      const hasGap = i > 0 && p.ts - points[i - 1].ts > usual * GAP_FACTOR;
+      return hasGap ? [{x:(points[i - 1].ts + usual) * 1000, y:null}, point] : [point];
+    });
+  }
+
+  const shading = {id:'shiftRatingBands', beforeDatasetsDraw({ctx, chartArea:{top, bottom, left, right}, scales:{x}}) {
+    ctx.save();
+    for (const band of bands) {
+      const from = Math.max(left, x.getPixelForValue(band.start * 1000));
+      const to = Math.min(right, x.getPixelForValue(band.end * 1000));
+      if (to > from) { ctx.fillStyle = band.color; ctx.fillRect(from, top, to - from, bottom - top); }
+    }
+    ctx.restore();
+  }};
+
+  function timeAxis(base, {shifts, points}) {
+    const stamps = [...shifts.flatMap(s => [s.start, s.end]), ...points.map(p => p.ts)];
+    const min = stamps.length ? Math.min(...stamps) * 1000 : undefined;
+    const max = stamps.length ? Math.max(...stamps) * 1000 : undefined;
+    const step = (window.matchMedia('(max-width: 767px)').matches ? TICK_HOURS.phone : TICK_HOURS.wide) * 3600000;
+    return {...base, type:'linear', min, max,
+      // Garis waktu tiap beberapa jam sejak awal shift, bukan angka bulat milidetik.
+      afterBuildTicks: axis => { axis.ticks = Array.from({length:Math.floor((axis.max - axis.min) / step) + 1}, (_, i) => ({value:axis.min + i * step})); },
+      ticks:{...base.ticks, font:{size:12}, maxTicksLimit:8, callback:value => clock(value / 1000)}};
+  }
+
+  function trendOptions(data) {
+    const base = chartOptions();
+    const tooltip = {...base.plugins.tooltip, callbacks:{title:items => `${clock(items[0].parsed.x / 1000)} WIB`, label:item => `${num(item.parsed.y, 1)} kW`}};
+    return {...base, plugins:{...base.plugins, tooltip},
+      scales:{x:timeAxis(base.scales.x, data), y:{...base.scales.y, ticks:{...base.scales.y.ticks, font:{size:12}}}}};
+  }
+
+  function chartSummary({points, stop_minutes:total}, stops) {
+    if (!points.length) return 'Belum ada data daya untuk tanggal ini.';
+    if (!stops.length) return 'Tidak ada berhenti tercatat di luar istirahat.';
+    return `${stops.length} kali berhenti di luar istirahat, total ${duration(total)}. Rinciannya ada di daftar tiap shift.`;
+  }
+
+  function renderChart(data) {
+    const stops = data.shifts.flatMap(shift => shift.stops);
+    // Istirahat digambar di atas: rentang berhenti bisa melintasinya, padahal menitnya tidak dihitung.
+    bands = [...stops.map(span => ({...span, color:BAND_COLORS.stop})), ...data.breaks.map(span => ({...span, color:BAND_COLORS.break}))];
+    $('shift-rating-chart-empty').hidden = data.points.length >= 2;
+    $('shift-rating-chart-summary').textContent = chartSummary(data, stops);
+    if (!window.Chart) throw new Error('Pustaka grafik belum termuat. Silakan muat ulang.');
+    const datasets = [{label:'Daya (kW)', data:powerSeries(data.points), borderColor:'#167568', borderWidth:2, pointRadius:0, pointHoverRadius:4, spanGaps:false}];
+    const options = trendOptions(data);
+    if (!chart) { chart = new Chart($('shift-rating-chart'), {type:'line', data:{datasets}, options, plugins:[shading]}); return; }
+    chart.data.datasets = datasets; chart.options = options; chart.update();
+  }
+
+  function render(data) {
+    const isNewDay = shownDay !== data.day;
+    $('shift-rating-error').textContent = '';
+    $('shift-rating-body').hidden = false;
+    renderSummary(data); renderShifts(data); renderHistory(data); renderChart(data);
+    shownDay = data.day;
+    // Tanggal terbaru ada di kanan; tampilkan itu dulu pada layar sempit.
+    if (isNewDay) $('shift-rating-history').scrollLeft = $('shift-rating-history').scrollWidth;
+  }
+
+  function clear() {
+    shownDay = '';
+    $('shift-rating-body').hidden = true;
+    $('shift-rating-error').textContent = '';
+    $('shift-rating-loading').textContent = '';
+  }
+
+  function fail(message) {
+    const stale = $('shift-rating-body').hidden ? '' : ' Nilai yang tampil mungkin tidak terkini.';
+    $('shift-rating-error').textContent = `Nilai shift gagal dimuat: ${message}${stale}`;
+  }
+
+  // isCurrent: penjaga basi yang sama dengan laporan, jadi jawaban lama tidak menimpa tanggal baru.
+  async function load(day, isCurrent) {
+    if (day !== requestedDay) { clear(); requestedDay = day; $('shift-rating-loading').textContent = 'Memuat nilai shift…'; }
+    try {
+      const data = await api('production/ratings?' + new URLSearchParams({day}));
+      if (isCurrent()) render(data);
+    } catch (error) {
+      if (isCurrent()) fail(error.message);
+    } finally {
+      if (isCurrent()) $('shift-rating-loading').textContent = '';
+    }
+  }
+
+  function reset() {
+    if (chart) { chart.destroy(); chart = null; }
+    bands = []; requestedDay = ''; written.clear(); clear();
+    ['shift-rating-day-chip', 'shift-rating-figures', 'shift-rating-shifts', 'shift-rating-breaks', 'shift-rating-counts',
+      'shift-rating-history-head', 'shift-rating-history-body', 'shift-rating-chart-summary'].forEach(id => { $(id).textContent = ''; });
+  }
+
+  window.shiftRating = {load, reset};
+})();
 (() => {
   const REPORT_TITLE = 'Produksi per shift';
   const reportDayFormat = new Intl.DateTimeFormat('id-ID', {timeZone:'Asia/Jakarta', weekday:'short', day:'numeric', month:'short', year:'numeric'});
@@ -182,6 +401,8 @@
       renderEntryContext();
       $('production-export').href = '/shelly/api/production/export?' + reportQuery(data.day);
       $('production-error').textContent = data.meter ? '' : 'Meter pabrik belum dipilih atau belum tersedia. Admin dapat memilihnya di Telegram & akses pelapor.';
+      // Sengaja tidak ditunggu: kegagalan nilai shift hanya tampil di panelnya, laporan tetap utuh.
+      window.shiftRating.load(data.day, () => isCurrentReport(request, user));
     } catch(e) {
       if (isCurrentReport(request, user)) $('production-error').textContent = e.message;
     }
@@ -256,6 +477,7 @@
       $('production-inventory-link').disabled=true;
       owner=''; rows=[]; workers=[]; reporters=[]; version=0; displayedDay=''; entryRows=[]; entryDay=''; ++entryRequest; $('production-shift-form').reset(); scheduleTable.reset(); $('production-shift-current').textContent=''; $('production-shift-editor').open=false; $('production-shift-feedback').textContent=''; $('production-shift-settings').open=false; scheduleRevision=0;
       window.productionItems.reset();
+      window.shiftRating.reset();
       renderBotFailures(0); resetEntry(); $('production-table').textContent=''; $('production-historical-note').textContent=''; $('production-historical-help').hidden=true; $('production-historical-help').open=false; $('production-historical-warning').hidden=true; $('production-historical-warning').textContent='';
       resetWorkerForm(); resetReporterForm(); workerEditor.close(false); reporterEditor.close(false);
       workerTable.reset(); reporterTable.reset();

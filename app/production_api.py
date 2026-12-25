@@ -55,16 +55,30 @@ def save(body: ProductionInput, user=Depends(security.operations_writer)):
         raise HTTPException(409, str(e))
 
 
+def report_day(day):
+    today = datetime.now(TZ).date()
+    day = day or today
+    if day > today or day < today - timedelta(days=366):
+        raise HTTPException(400, 'Pilih tanggal hari ini atau maksimal 366 hari ke belakang.')
+    return day
+
+
 @router.get('/report')
 def report(day: date | None = None, days: int = Query(1, ge=1, le=31), user=Depends(security.session), view: Literal['auto', 'hourly', 'shift'] = 'auto'):
-    day = day or datetime.now(TZ).date()
-    if day > datetime.now(TZ).date() or day < datetime.now(TZ).date() - timedelta(days=366):
-        raise HTTPException(400, 'Pilih tanggal hari ini atau maksimal 366 hari ke belakang.')
+    day = report_day(day)
     with db.connect() as c:
         c.execute('BEGIN')
         if view == 'shift' or (view == 'auto' and any(shifts.periods(c, (day + timedelta(days=i)).isoformat()) for i in range(days))):
             return shifts.report(c, day.isoformat(), db.settings(c), days=days, include_legacy=view != 'shift')
         return production.report(c, day.isoformat(), db.settings(c), hours=days * 24)
+
+
+@router.get('/ratings')
+def ratings(day: date | None = None, user=Depends(security.session)):
+    day = report_day(day)
+    with db.connect() as c:
+        c.execute('BEGIN')  # Production, energy, and samples must share a read snapshot.
+        return shifts.ratings(c, day.isoformat(), db.settings(c), time.time())
 
 
 @router.get('/audit')

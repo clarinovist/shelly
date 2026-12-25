@@ -2,7 +2,11 @@
 import calendar
 import re
 import time
+from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
+from itertools import groupby
+from statistics import median
+from threading import Lock
 
 from . import billing, production, production_items
 from .energy import TZ
@@ -357,3 +361,270 @@ def history_months(c, device, months, now, config):
         return [m | {'production': None} for m in months]
     kg = _month_kg(c)
     return [m | {'production': history_month_summary(c, device, m['month'], kg.get(m['month']), now, config)} for m in months]
+
+
+# --- nilai per shift dan waktu berhenti ----------------------------------
+# Berhenti dibaca dari daya meter pabrik. Bongkar, perbaikan, dan mati listrik
+# dihitung apa adanya; hanya jam istirahat yang dikecualikan. Rentang tanpa
+# sampel tidak dianggap berhenti, hanya dilaporkan sebagai tidak teramati.
+
+RATING_DEFAULTS = {
+    'rating_min_kg': 800, 'rating_max_stop_minutes': 60,
+    'stop_power_kw': 25, 'stop_min_minutes': 10,
+    'break_day_start': '12:00', 'break_day_end': '13:00',
+    'break_night_start': '00:00', 'break_night_end': '01:00',
+}
+BREAK_NAMES = ('day', 'night')
+MEDIAN_HALF_WINDOW = 150
+MAX_SAMPLE_GAP = 300
+MIN_RUNNING_SECONDS = 300
+POINT_SECONDS = 600
+RATING_DAYS = 14
+STOP_CACHE_LIMIT = 2000
+_stop_cache = {}
+_stop_cache_lock = Lock()
+
+
+def rating_criteria(config):
+    """Effective criteria: a missing or empty setting falls back to its default."""
+    return {k: default if config.get(k) is None else config[k] for k, default in RATING_DEFAULTS.items()}
+
+
+def shift_rating(kwh_per_kg, kg, stop_minutes, config):
+    """'excellent' | 'normal' | 'poor'; None without a ratio or targets."""
+    targets = efficiency_targets(config)
+    if kwh_per_kg is None or targets is None:
+        return None
+    if kwh_per_kg > targets['limit']:
+        return 'poor'
+    criteria = rating_criteria(config)
+    excellent = (kwh_per_kg <= targets['target'] and kg >= criteria['rating_min_kg']
+                 and stop_minutes <= criteria['rating_max_stop_minutes'])
+    return 'excellent' if excellent else 'normal'
+
+
+def day_summary(rated, config):
+    """Day totals; the ratio and rating need every shift of the day to have one."""
+    kg = [s['kg'] for s in rated if s['kg'] is not None]
+    stops = [s['stop_minutes'] for s in rated if s['stop_minutes'] is not None]
+    complete = bool(rated) and all(s['kwh_per_kg'] is not None for s in rated)
+    ratio = sum(s['kwh'] for s in rated) / sum(kg) if complete else None
+    rating = None
+    if complete and all(s['rating'] is not None for s in rated):
+        if ratio > efficiency_targets(config)['limit']:
+            rating = 'poor'
+        else:
+            rating = 'excellent' if all(s['rating'] == 'excellent' for s in rated) else 'normal'
+    return {'rating': rating, 'kg': sum(kg) if kg else None, 'kwh_per_kg': ratio,
+            'stop_minutes': sum(stops) if stops else None}
+
+
+def _clock_seconds(text):
+    return int(text[:2]) * 3600 + int(text[3:]) * 60
+
+
+def _union(spans):
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def break_intervals(start, end, criteria):
+    """Break time inside [start, end) as disjoint spans; a break may cross midnight."""
+    first = datetime.fromtimestamp(start, TZ).date() - timedelta(days=1)
+    last = datetime.fromtimestamp(end, TZ).date()
+    spans = []
+    for offset in range((last - first).days + 1):
+        base = midnight((first + timedelta(days=offset)).isoformat())
+        for name in BREAK_NAMES:
+            a = base + _clock_seconds(criteria[f'break_{name}_start'])
+            b = base + _clock_seconds(criteria[f'break_{name}_end'])
+            b = b if b > a else b + 86400
+            if max(a, start) < min(b, end):
+                spans.append((max(a, start), min(b, end)))
+    return _union(spans)
+
+
+def _stopped_flags(samples, start, end, threshold):
+    """[(ts, stopped)] inside the window, judged by the median of nearby samples."""
+    times = [ts for ts, _ in samples]
+    flags = []
+    for index in range(bisect_left(times, start), bisect_left(times, end)):
+        low = bisect_left(times, times[index] - MEDIAN_HALF_WINDOW)
+        high = bisect_right(times, times[index] + MEDIAN_HALF_WINDOW)
+        flags.append((times[index], median(power for _, power in samples[low:high]) < threshold))
+    return flags
+
+
+def _observed_blocks(flags, start, end):
+    """Gap-free runs of (from, to, stopped) segments, and the seconds nobody saw."""
+    if not flags:
+        return [], end - start
+    head = flags[0][0] - start
+    cursor, unobserved = (flags[0][0], head) if head > MAX_SAMPLE_GAP else (start, 0)
+    blocks, block = [], []
+    for (ts, stopped), following in zip(flags, [t for t, _ in flags[1:]] + [end]):
+        if following - ts > MAX_SAMPLE_GAP:
+            blocks.append(block + [(cursor, ts, stopped)])
+            block, unobserved = [], unobserved + following - ts
+        else:
+            block.append((cursor, following, stopped))
+        cursor = following
+    return blocks + [block], unobserved
+
+
+def _coalesce(segments):
+    """Join neighbouring segments that share a state."""
+    joined = []
+    for stopped, group in groupby(segments, key=lambda s: s[2]):
+        items = list(group)
+        joined.append((items[0][0], items[-1][1], stopped))
+    return joined
+
+
+def _bridge_short_runs(segments):
+    """A brief spike between two stops belongs to the same stop."""
+    last = len(segments) - 1
+    return _coalesce((a, b, stopped or (0 < i < last and b - a < MIN_RUNNING_SECONDS))
+                     for i, (a, b, stopped) in enumerate(segments))
+
+
+def detect_stops(samples, start, end, criteria):
+    """Pure: time-sorted (ts, watt) samples to the stops inside [start, end)."""
+    flags = _stopped_flags(samples, start, end, criteria['stop_power_kw'] * 1000)
+    blocks, unobserved = _observed_blocks(flags, start, end)
+    breaks = break_intervals(start, end, criteria)
+    minimum = criteria['stop_min_minutes'] * 60
+    stops = []
+    for block in blocks:
+        for a, b, stopped in _bridge_short_runs(_coalesce(block)):
+            if not stopped or b - a < minimum:
+                continue
+            net = b - a - sum(max(0, min(b, y) - max(a, x)) for x, y in breaks)
+            if net > 0:
+                stops.append({'start': a, 'end': b, 'minutes': net / 60})
+    return {'stops': stops, 'stop_minutes': sum(s['minutes'] for s in stops),
+            'unobserved_minutes': unobserved / 60}
+
+
+def clear_stop_cache():
+    with _stop_cache_lock:
+        _stop_cache.clear()
+
+
+def _window_stops(c, device, start, end, criteria):
+    # Neighbours just outside the window keep the median honest at both edges.
+    rows = c.execute('SELECT ts,power FROM samples WHERE device=? AND ts>=? AND ts<=? ORDER BY ts',
+                     (device, start - MEDIAN_HALF_WINDOW, end + MEDIAN_HALF_WINDOW))
+    return detect_stops([(r['ts'], r['power']) for r in rows], start, end, criteria)
+
+
+def _cached_stops(c, device, start, end, criteria):
+    """Same pattern as production._cached_interval_parts, for finished windows."""
+    fingerprint = tuple(c.execute('SELECT COUNT(*),MIN(ts),MAX(ts) FROM samples WHERE device=? AND ts>=? AND ts<=?',
+                                  (device, start - MEDIAN_HALF_WINDOW, end + MEDIAN_HALF_WINDOW)).fetchone())
+    params = tuple(criteria[k] for k in RATING_DEFAULTS if k.startswith(('stop_', 'break_')))
+    key = (device, start, end, params)
+    with _stop_cache_lock:
+        cached = _stop_cache.get(key)
+    if cached and cached[0] == fingerprint:
+        return cached[1]
+    found = _window_stops(c, device, start, end, criteria)
+    with _stop_cache_lock:
+        _stop_cache.pop(key, None)
+        while len(_stop_cache) >= STOP_CACHE_LIMIT:
+            _stop_cache.pop(next(iter(_stop_cache)))  # Oldest stored entry first.
+        _stop_cache[key] = (fingerprint, found)
+    return found
+
+
+def shift_stops(c, device, start, end, criteria, now):
+    """Stops of one shift window up to `now`; None until the shift has started."""
+    if start >= now:
+        return None
+    if end > now:
+        return _window_stops(c, device, start, now, criteria)
+    return _cached_stops(c, device, start, end, criteria)
+
+
+def _rated_shift(c, device, row, config, now):
+    found = shift_stops(c, device, row['start'], row['end'], rating_criteria(config), now)
+    stop_minutes = found['stop_minutes'] if found else None
+    fields = ('start', 'end', 'shift_number', 'kg', 'kwh', 'kwh_per_kg', 'finished', 'in_progress', 'status')
+    return {**{k: row[k] for k in fields},
+            'rating': shift_rating(row['kwh_per_kg'], row['kg'], stop_minutes, config),
+            'stop_minutes': stop_minutes,
+            'unobserved_minutes': found['unobserved_minutes'] if found else None,
+            'stops': found['stops'] if found else []}
+
+
+def _rated_history(c, device, day, config, now):
+    """{day: [rated shifts]} for the RATING_DAYS days ending on `day`."""
+    last = date.fromisoformat(day)
+    history = {(last - timedelta(days=offset)).isoformat(): [] for offset in reversed(range(RATING_DAYS))}
+    result = report(c, next(iter(history)), config, days=RATING_DAYS, now=now, include_legacy=False)
+    for row in result['rows']:
+        if row['day'] in history and not row.get('historical'):
+            history[row['day']].append(_rated_shift(c, device, row, config, now))
+    return history
+
+
+def _minutes(value):
+    return None if value is None else round(value, 1)
+
+
+def _shift_view(shift):
+    fields = ('start', 'end', 'shift_number', 'kg', 'kwh_per_kg', 'finished', 'in_progress', 'status', 'rating')
+    return {**{k: shift[k] for k in fields},
+            'stop_minutes': _minutes(shift['stop_minutes']),
+            'unobserved_minutes': _minutes(shift['unobserved_minutes']),
+            'stops': [{**stop, 'minutes': _minutes(stop['minutes'])} for stop in shift['stops']]}
+
+
+def _history_view(history):
+    fields = ('shift_number', 'start', 'kg', 'kwh_per_kg', 'rating')
+    return [{'day': day, 'shifts': [{**{k: s[k] for k in fields}, 'stop_minutes': _minutes(s['stop_minutes'])}
+                                    for s in rated]}
+            for day, rated in history.items()]
+
+
+def _day_chart(c, device, rated, criteria):
+    """10-minute average kW, stamped mid-bucket, and the breaks across the day's shifts."""
+    if not rated:
+        return {'points': [], 'breaks': []}
+    start, end = min(s['start'] for s in rated), max(s['end'] for s in rated)
+    rows = c.execute('SELECT ?+CAST((ts-?)/? AS INTEGER)*? AS bucket, AVG(power)/1000 AS kw '
+                     'FROM samples WHERE device=? AND ts>=? AND ts<? GROUP BY 1 ORDER BY 1',
+                     (start, start, POINT_SECONDS, POINT_SECONDS, device, start, end))
+    return {'points': [{'ts': r['bucket'] + POINT_SECONDS // 2, 'kw': r['kw']} for r in rows],
+            'breaks': [{'start': a, 'end': b} for a, b in break_intervals(start, end, criteria)]}
+
+
+def _criteria_view(criteria, targets):
+    return {'target': targets['target'] if targets else None,
+            'limit': targets['limit'] if targets else None,
+            'min_kg': criteria['rating_min_kg'], 'max_stop_minutes': criteria['rating_max_stop_minutes'],
+            'stop_power_kw': criteria['stop_power_kw'], 'stop_min_minutes': criteria['stop_min_minutes'],
+            'breaks': [[criteria[f'break_{n}_start'], criteria[f'break_{n}_end']] for n in BREAK_NAMES]}
+
+
+def ratings(c, day, config, now):
+    """Payload of the ratings page for `day`; empty while no factory meter is set."""
+    criteria, targets = rating_criteria(config), efficiency_targets(config)
+    try:
+        device = production.device_for_factory(c)
+    except production.ProductionError:
+        device = None
+    history = _rated_history(c, device, day, config, now) if device else {}
+    today = history.get(day, [])
+    summary = day_summary(today, config)
+    scores = [s['rating'] for rated in history.values() for s in rated]
+    return {'day': day, 'ready': bool(device and targets), 'criteria': _criteria_view(criteria, targets),
+            **summary, 'stop_minutes': _minutes(summary['stop_minutes']),
+            'shifts': [_shift_view(s) for s in today], **_day_chart(c, device, today, criteria),
+            'history': _history_view(history),
+            'counts': {name: scores.count(name) for name in ('excellent', 'normal', 'poor')}}

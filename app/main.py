@@ -40,6 +40,7 @@ MAIN_MANIFEST = {
         {'src': '/shelly/static/gudang-icon-maskable-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'maskable'},
     ],
 }
+CLOCK_PATTERN = r'^(?:[01]\d|2[0-3]):[0-5]\d$'
 log = logging.getLogger('shelly.main')
 
 
@@ -455,8 +456,8 @@ class SettingsUpdate(BaseModel):
     tariff_mode: Literal['flat', 'tou'] = 'flat'
     tariff_lwbp: float | None = Field(None, ge=0, le=100000)
     tariff_wbp: float | None = Field(None, ge=0, le=100000)
-    wbp_start: str | None = Field(None, pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
-    wbp_end: str | None = Field(None, pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
+    wbp_start: str | None = Field(None, pattern=CLOCK_PATTERN)
+    wbp_end: str | None = Field(None, pattern=CLOCK_PATTERN)
     monthly_budget: float | None = Field(None, gt=0, le=1e12)
     power_limit_kw: float | None = Field(None, gt=0, le=100000)
     voltage_min: float | None = Field(None, gt=0, le=1000)
@@ -467,6 +468,14 @@ class SettingsUpdate(BaseModel):
     offline_seconds: int = Field(180, ge=90, le=3600)
     efficiency_target_kwh_per_kg: float | None = Field(None, gt=0, le=100)
     efficiency_limit_kwh_per_kg: float | None = Field(None, gt=0, le=100)
+    rating_min_kg: float | None = Field(None, gt=0, le=1e6)
+    rating_max_stop_minutes: float | None = Field(None, ge=0, le=1440)
+    stop_power_kw: float | None = Field(None, gt=0, le=100000)
+    stop_min_minutes: float | None = Field(None, ge=1, le=240)
+    break_day_start: str | None = Field(None, pattern=CLOCK_PATTERN)
+    break_day_end: str | None = Field(None, pattern=CLOCK_PATTERN)
+    break_night_start: str | None = Field(None, pattern=CLOCK_PATTERN)
+    break_night_end: str | None = Field(None, pattern=CLOCK_PATTERN)
     telegram_enabled: bool = False
     telegram_chat_id: str = Field('', max_length=64)
     telegram_token: str = Field('', max_length=200)
@@ -492,9 +501,19 @@ class SettingsUpdate(BaseModel):
             raise ValueError('Format chat ID Telegram tidak valid.')
         return self
 
+    @model_validator(mode='after')
+    def valid_breaks(self):
+        criteria = production_shifts.rating_criteria(self.model_dump())
+        for name in production_shifts.BREAK_NAMES:
+            if criteria[f'break_{name}_start'] == criteria[f'break_{name}_end']:
+                raise ValueError('Jam mulai dan selesai istirahat harus berbeda.')
+        return self
+
 
 def public_settings(config):
-    return {k: v for k, v in config.items() if k != 'telegram_token_encrypted'} | {'telegram_configured': bool(config['telegram_token_encrypted'])}
+    visible = {k: v for k, v in config.items() if k != 'telegram_token_encrypted'}
+    configured = {'telegram_configured': bool(config['telegram_token_encrypted'])}
+    return visible | production_shifts.rating_criteria(config) | configured
 
 
 @app.get('/shelly/api/settings')
