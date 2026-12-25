@@ -86,7 +86,7 @@ jobs:
         run: |
           .github/scripts/start-chrome.sh
           # Semua runner yang bisa dipilih release.py / release_strict.py sebagai gate deploy.
-          for suite in workspace production-kiosk production-workflow gudang daily-energy production admin-tables; do
+          for suite in workspace production-kiosk production-workflow gudang daily-energy production admin-tables shift-rating; do
             echo "::group::$suite"
             .venv/bin/python "tests/run-$suite-browser.py"
             echo "::endgroup::"

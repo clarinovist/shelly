@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory(prefix='shelly-rating-browser-') as directory:
     from app import collector, db, production_shifts
     from app.energy import TZ, normalize
     db.initialize()
-    day = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    day = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=2)
     with db.connect() as c:
         c.execute('UPDATE settings SET value=?', (json.dumps(db.settings(c) | {'tariff': 1000}),))
         start = (day + timedelta(hours=7)).timestamp()

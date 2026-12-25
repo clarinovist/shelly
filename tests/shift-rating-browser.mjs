@@ -140,6 +140,25 @@ async function checkReady(width) {
   assert.ok(order[0] < order[1] && order[1] < order[2], 'panel position');
 }
 
+// Backend asli: dua shift oleh satu operator, 1.600 kg dan 960 kWh.
+async function checkOperatorRecap() {
+  assert.equal(await text('#operator-recap-body'), '', 'recap must not load before it is opened');
+  await click('#operator-recap > summary');
+  await page.waitForFunction(() => document.getElementById('operator-recap-status').textContent.includes('shift dilaporkan'));
+  await page.evaluate(value => { for (const id of ['operator-recap-start', 'operator-recap-end']) document.getElementById(id).value = value; }, day);
+  await click('#operator-recap-form [type="submit"]');
+  await page.waitForFunction(value => document.getElementById('operator-recap-status').textContent.startsWith(`${value} – ${value}`), {}, day);
+  assert.equal(await text('#operator-recap-status'), `${day} – ${day} · 2 shift dilaporkan · 0 shift tanpa laporan`);
+  assert.deepEqual(await texts('#operator-recap-body tr > *'),
+    ['Budi', '0,600', '1.600', '960', '2', '2', '800', '60 mnt', 'Excellent 0 · Normal 1 · Jelek 1']);
+  assert.ok((await page.$eval('#operator-recap-export', e => e.href)).endsWith(`export?start_day=${day}&end_day=${day}`));
+  for (const width of [390, 1440]) {
+    await page.setViewport({width, height:1000}); await settle(); // tanpa isMobile: mengubahnya memuat ulang halaman
+    await noOverflow();
+    await (await page.$('#operator-recap')).screenshot({path:`private/operator-recap-${width}.png`});
+  }
+}
+
 // Muat ulang tidak boleh membuat ulang grafik, menggeser layar, atau mereset guliran kisi.
 async function checkQuietRefresh() {
   const left = await page.$eval('#shift-rating-history', e => { e.scrollLeft = 40; return e.scrollLeft; });
@@ -258,12 +277,14 @@ try {
   assert.equal(await text('#shift-rating-day-chip'), 'Normal');
   assert.equal(await page.$$eval('#shift-rating-history-head th', cells => cells.length), 15);
   assert.ok(await page.$eval('#shift-rating-chart', canvas => Chart.getChart(canvas).data.datasets[0].data.length > 100));
+  await checkOperatorRecap();
   await page.evaluate(() => scrollTo(0, 0));
   await page.screenshot({path:'private/shift-rating-real-1440.png', fullPage:true});
 
   await click('#logout'); await page.waitForSelector('#login-screen:not([hidden])');
   assert.equal(await page.evaluate(() => !!Chart.getChart(document.getElementById('shift-rating-chart'))), false);
   assert.equal(await page.$eval('#shift-rating-body', e => e.hidden && !document.getElementById('shift-rating-shifts').textContent), true);
+  assert.equal(await page.$eval('#operator-recap', e => !e.open && !document.getElementById('operator-recap-body').textContent), true);
   await login('viewer'); await openReport(day);
   assert.equal(await text('#shift-rating-day-chip'), 'Normal');
 

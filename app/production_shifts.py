@@ -628,3 +628,64 @@ def ratings(c, day, config, now):
             'shifts': [_shift_view(s) for s in today], **_day_chart(c, device, today, criteria),
             'history': _history_view(history),
             'counts': {name: scores.count(name) for name in ('excellent', 'normal', 'poor')}}
+
+
+# --- rekap per operator ----------------------------------------------------
+# Satu shift dihitung sekali. Shift yang diisi beberapa operator menjadi grup
+# sendiri, karena listrik satu shift tidak dapat dibagi ke tiap operator.
+
+RECAP_MAX_DAYS = 92
+UNKNOWN_OPERATOR = 'Belum tercatat'
+
+
+def _shift_operators(c, starts):
+    """{shift start: operator names} from active reports only."""
+    if not starts:
+        return {}
+    window = (min(starts), max(starts))
+    rows = c.execute('''SELECT start,operator_name FROM production_shift_entries
+            WHERE status='active' AND start BETWEEN ? AND ?
+        UNION SELECT start,operator_name FROM production_hours
+            WHERE status='active' AND schedule_id IS NOT NULL AND start BETWEEN ? AND ?''', window * 2).fetchall()
+    names = {start: set() for start in starts}
+    for row in rows:
+        names.get(row['start'], set()).add(row['operator_name'] or UNKNOWN_OPERATOR)
+    return {start: tuple(sorted(found, key=str.casefold)) or (UNKNOWN_OPERATOR,) for start, found in names.items()}
+
+
+def _mean(values):
+    return sum(values) / len(values) if values else None
+
+
+def _operator_summary(names, shifts):
+    """kWh and the ratio use only shifts with complete energy, on both sides of the division."""
+    measured = [s for s in shifts if s['complete']]
+    measured_kg, kwh = sum(s['kg'] for s in measured), sum(s['kwh'] for s in measured)
+    scores = [s['rating'] for s in shifts]
+    return {'operators': list(names), 'shifts': len(shifts), 'entries': sum(s['entry_count'] for s in shifts),
+            'kg': sum(s['kg'] for s in shifts), 'kg_per_shift': _mean([s['kg'] for s in shifts]),
+            'measured_shifts': len(measured), 'kwh': kwh if measured else None,
+            'kwh_per_kg': kwh / measured_kg if measured_kg else None,
+            'stop_minutes_per_shift': _minutes(_mean([s['stop_minutes'] for s in shifts if s['stop_minutes'] is not None])),
+            'counts': {name: scores.count(name) for name in ('excellent', 'normal', 'poor')}}
+
+
+def operator_recap(c, start_day, end_day, config, now):
+    """Finished, reported shifts grouped by who reported them; empty while no factory meter is set."""
+    result = {'start_day': start_day, 'end_day': end_day, 'ready': False, 'unreported_shifts': 0, 'groups': []}
+    try:
+        device = production.device_for_factory(c)
+    except production.ProductionError:
+        return result
+    days = (date.fromisoformat(end_day) - date.fromisoformat(start_day)).days + 1
+    rows = [r for r in report(c, start_day, config, days=days, now=now, include_legacy=False)['rows']
+            if r['kind'] == 'shift' and r['finished'] and not r.get('historical')]
+    reported = [r for r in rows if r['kg'] is not None]
+    operators = _shift_operators(c, [r['start'] for r in reported])
+    groups = {}
+    for row in reported:
+        rated = {**_rated_shift(c, device, row, config, now), 'entry_count': row['entry_count'], 'complete': row['complete']}
+        groups.setdefault(operators[row['start']], []).append(rated)
+    ordered = sorted(groups.items(), key=lambda group: (len(group[0]), -len(group[1]), group[0]))
+    return {**result, 'ready': True, 'unreported_shifts': sum(r['status'] == 'missing' for r in rows),
+            'groups': [_operator_summary(names, shifts) for names, shifts in ordered]}

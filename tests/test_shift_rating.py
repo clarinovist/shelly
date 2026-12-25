@@ -298,3 +298,77 @@ def test_settings_reject_invalid_values(client, field, value):
     headers = login(client)
     response = client.put('/shelly/api/settings', json={'site_name': 'Pabrik', field: value}, headers=headers)
     assert response.status_code == 422
+
+
+# --- rekap per operator ---------------------------------------------------
+
+RECAP = '/shelly/api/production/operator-recap'
+
+
+def shared_second_shift(c):
+    """Shift 1 by Budi alone; shift 2 by Budi and Santo."""
+    from app import production_entries as entries
+    config = factory(c)
+    c.execute('INSERT INTO production_workers(id,name,active,updated) VALUES (2,?,1,?)', ('Santo', time.time()))
+    period = shifts.resolve(c, DAY, 2, shifts.schedules(c)[0]['id'])
+    entries.create(c, period, 500_000, 'web:admin', 'web', 'recap-input-key-1', operator_id=2)
+    return config
+
+
+def test_operator_recap_counts_each_shift_once_and_keeps_shared_shifts_apart(client):
+    with db.connect() as c:
+        config = shared_second_shift(c)
+        recap = shifts.operator_recap(c, DAY, DAY, config, time.time())
+    alone, shared = recap['groups']
+    assert recap['ready'] and recap['unreported_shifts'] == 0
+    assert alone == {'operators': ['Budi'], 'shifts': 1, 'entries': 1, 'kg': 1000, 'kg_per_shift': 1000,
+                     'measured_shifts': 1, 'kwh': 90, 'kwh_per_kg': .09, 'stop_minutes_per_shift': 30,
+                     'counts': {'excellent': 1, 'normal': 0, 'poor': 0}}
+    assert (shared['operators'], shared['shifts'], shared['entries']) == (['Budi', 'Santo'], 1, 2)
+    assert (shared['kg'], shared['kwh'], shared['stop_minutes_per_shift']) == (1500, 100, 90)
+    assert shared['kwh_per_kg'] == pytest.approx(100 / 1500)
+    assert shared['counts'] == {'excellent': 0, 'normal': 1, 'poor': 0}
+
+
+def test_operator_recap_ratio_ignores_shifts_with_incomplete_energy(client):
+    with db.connect() as c:
+        config = factory(c)
+        c.execute('DELETE FROM energy_intervals WHERE start=?', (stamp('19:00'),))
+        group, = shifts.operator_recap(c, DAY, DAY, config, time.time())['groups']
+    assert (group['shifts'], group['kg'], group['measured_shifts']) == (2, 2000, 1)
+    assert group['kwh'] == 90 and group['kwh_per_kg'] == .09
+
+
+def test_operator_recap_leaves_out_unfinished_and_counts_unreported_shifts(client):
+    after_next = (datetime.now(TZ).date()).isoformat()
+    with db.connect() as c:
+        config = factory(c)
+        running = shifts.operator_recap(c, DAY, DAY, config, stamp('20:00'))
+        later = shifts.operator_recap(c, DAY, NEXT, config, stamp('07:00', after_next))
+    assert [g['shifts'] for g in running['groups']] == [1] and running['unreported_shifts'] == 0
+    assert [g['shifts'] for g in later['groups']] == [2] and later['unreported_shifts'] == 2
+
+
+def test_operator_recap_endpoint_range_access_and_csv(client):
+    import csv
+    import io
+    assert client.get(RECAP).status_code == 401 and client.get(RECAP + '/export').status_code == 401
+    with db.connect() as c:
+        shared_second_shift(c)
+    login(client, 'viewer')
+    span = f'?start_day={DAY}&end_day={DAY}'
+    body = client.get(RECAP + span).json()
+    assert (body['start_day'], body['end_day'], len(body['groups'])) == (DAY, DAY, 2)
+    assert client.get(RECAP).status_code == 200
+    today = datetime.now(TZ).date()
+    for bad in ((NEXT, DAY), (DAY, (today + timedelta(days=1)).isoformat()), ((today - timedelta(days=92)).isoformat(), today.isoformat())):
+        assert client.get(f'{RECAP}?start_day={bad[0]}&end_day={bad[1]}').status_code == 400
+    rows = list(csv.DictReader(io.StringIO(client.get(RECAP + '/export' + span).text.lstrip(chr(0xFEFF)))))
+    assert [r['operator'] for r in rows] == ['Budi', 'Budi + Santo']
+    assert (rows[0]['jumlah_shift'], rows[0]['kwh'], rows[0]['excellent']) == ('1', '90.0', '1')
+
+
+def test_operator_recap_without_meter_is_not_ready(client):
+    login(client)
+    body = client.get(RECAP).json()
+    assert not body['ready'] and body['groups'] == []

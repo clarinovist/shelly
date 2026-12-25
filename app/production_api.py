@@ -97,6 +97,39 @@ def csv_text(value):
     return "'" + value if value.lstrip().startswith(('=', '+', '-', '@')) or value.startswith(('\t', '\r', '\n')) else value
 
 
+def recap_range(start_day: date | None = None, end_day: date | None = None):
+    today = datetime.now(TZ).date()
+    end = end_day or today
+    start = start_day or end.replace(day=1)
+    if not start <= end <= today or (end - start).days >= shifts.RECAP_MAX_DAYS:
+        raise HTTPException(400, f'Pilih rentang tanggal valid sampai hari ini, maksimal {shifts.RECAP_MAX_DAYS} hari.')
+    return start.isoformat(), end.isoformat()
+
+
+def read_operator_recap(span):
+    with db.connect() as c:
+        c.execute('BEGIN')  # Production, energy, and samples must share a read snapshot.
+        return shifts.operator_recap(c, *span, db.settings(c), time.time())
+
+
+@router.get('/operator-recap')
+def operator_recap(span=Depends(recap_range), user=Depends(security.session)):
+    return read_operator_recap(span)
+
+
+@router.get('/operator-recap/export')
+def operator_recap_export(span=Depends(recap_range), user=Depends(security.session)):
+    data = read_operator_recap(span)
+    out = io.StringIO(); writer = csv.writer(out)
+    writer.writerow(['dari_tanggal', 'sampai_tanggal', 'operator', 'jumlah_shift', 'jumlah_laporan', 'total_kg', 'rata_kg_per_shift',
+                     'shift_energi_lengkap', 'kwh', 'kwh_per_kg', 'rata_menit_berhenti_per_shift', 'excellent', 'normal', 'jelek'])
+    for g in data['groups']:
+        writer.writerow([data['start_day'], data['end_day'], csv_text(' + '.join(g['operators'])), g['shifts'], g['entries'], g['kg'],
+                         g['kg_per_shift'], g['measured_shifts'], g['kwh'], g['kwh_per_kg'], g['stop_minutes_per_shift'],
+                         *(g['counts'][name] for name in ('excellent', 'normal', 'poor'))])
+    return Response('\ufeff' + out.getvalue(), media_type='text/csv', headers={'Content-Disposition': 'attachment; filename="rekap-per-grup.csv"'})
+
+
 def item_description(lines):
     return '; '.join(f'{line["item_name"]}: {line["grams"]/1000:g} kg' for line in lines) or 'Item belum tercatat'
 

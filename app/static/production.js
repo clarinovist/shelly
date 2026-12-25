@@ -218,6 +218,73 @@
 
   window.shiftRating = {load, reset};
 })();
+// Rekap per grup: dihitung hanya saat panel dibuka atau rentang diganti, tidak ikut muat ulang 30 detik.
+(() => {
+  const RATINGS = [['excellent', 'Excellent'], ['normal', 'Normal'], ['poor', 'Jelek']];
+  const COLUMNS = 9;
+  let ticket = 0, isLoaded = false;
+  const amount = (value, digits = 0) => value == null ? '—' : new Intl.NumberFormat('id-ID', {maximumFractionDigits:digits}).format(value);
+
+  function fillRange() {
+    if ($('operator-recap-end').value) return;
+    const {end} = listWorkspaces.dayRange(1);
+    $('operator-recap-start').value = `${end.slice(0, 8)}01`;
+    $('operator-recap-end').value = end;
+  }
+
+  function groupRow(group) {
+    const partial = group.measured_shifts < group.shifts ? `<small>dari ${esc(group.measured_shifts)} shift</small>` : '';
+    const mixed = group.operators.length > 1 ? '<small>diisi bersama</small>' : '';
+    const scores = RATINGS.map(([key, name]) => `${name} ${esc(group.counts[key])}`).join(' · ');
+    return `<tr><th scope="row">${esc(group.operators.join(' + '))}${mixed}</th><td><strong>${num(group.kwh_per_kg, 3)}</strong></td><td>${amount(group.kg, 1)}</td>`
+      + `<td>${amount(group.kwh, 1)}${partial}</td><td>${esc(group.shifts)}</td><td>${esc(group.entries)}</td><td>${amount(group.kg_per_shift)}</td>`
+      + `<td>${group.stop_minutes_per_shift == null ? '—' : amount(group.stop_minutes_per_shift) + ' mnt'}</td><td>${scores}</td></tr>`;
+  }
+
+  function render(data) {
+    const reported = data.groups.reduce((total, group) => total + group.shifts, 0);
+    $('operator-recap-status').textContent = data.ready
+      ? `${data.start_day} – ${data.end_day} · ${reported} shift dilaporkan · ${data.unreported_shifts} shift tanpa laporan`
+      : 'Meter pabrik belum dipilih atau belum tersedia.';
+    $('operator-recap-body').innerHTML = data.groups.map(groupRow).join('')
+      || `<tr><td colspan="${COLUMNS}">Belum ada shift selesai yang dilaporkan pada rentang ini.</td></tr>`;
+    $('operator-recap-region').hidden = !data.ready;
+    $('operator-recap-export').hidden = !data.groups.length;
+  }
+
+  function clear() {
+    isLoaded = false;
+    $('operator-recap-body').textContent = ''; $('operator-recap-status').textContent = '';
+    $('operator-recap-region').hidden = true; $('operator-recap-export').hidden = true;
+  }
+
+  async function load() {
+    const user = state.user, current = ++ticket;
+    const query = new URLSearchParams({start_day:$('operator-recap-start').value, end_day:$('operator-recap-end').value});
+    const isCurrent = () => current === ticket && state.user === user;
+    clear(); $('operator-recap-status').textContent = 'Memuat rekap…';
+    try {
+      const data = await api('production/operator-recap?' + query);
+      if (!isCurrent()) return;
+      render(data); isLoaded = true;
+      $('operator-recap-export').href = '/shelly/api/production/operator-recap/export?' + query;
+    } catch (error) {
+      if (isCurrent()) $('operator-recap-status').textContent = `Rekap gagal dimuat: ${error.message}`;
+    }
+  }
+
+  function reset() {
+    ++ticket; clear();
+    $('operator-recap').open = false; $('operator-recap-form').reset();
+  }
+
+  $('operator-recap').addEventListener('toggle', () => {
+    if (!$('operator-recap').open || isLoaded || !state.user) return;
+    fillRange(); load();
+  });
+  $('operator-recap-form').addEventListener('submit', event => { event.preventDefault(); load(); });
+  window.operatorRecap = {reset};
+})();
 (() => {
   const REPORT_TITLE = 'Produksi per shift';
   const reportDayFormat = new Intl.DateTimeFormat('id-ID', {timeZone:'Asia/Jakarta', weekday:'short', day:'numeric', month:'short', year:'numeric'});
@@ -478,6 +545,7 @@
       owner=''; rows=[]; workers=[]; reporters=[]; version=0; displayedDay=''; entryRows=[]; entryDay=''; ++entryRequest; $('production-shift-form').reset(); scheduleTable.reset(); $('production-shift-current').textContent=''; $('production-shift-editor').open=false; $('production-shift-feedback').textContent=''; $('production-shift-settings').open=false; scheduleRevision=0;
       window.productionItems.reset();
       window.shiftRating.reset();
+      window.operatorRecap.reset();
       renderBotFailures(0); resetEntry(); $('production-table').textContent=''; $('production-historical-note').textContent=''; $('production-historical-help').hidden=true; $('production-historical-help').open=false; $('production-historical-warning').hidden=true; $('production-historical-warning').textContent='';
       resetWorkerForm(); resetReporterForm(); workerEditor.close(false); reporterEditor.close(false);
       workerTable.reset(); reporterTable.reset();

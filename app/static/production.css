@@ -216,3 +216,9 @@
   #shift-rating-figures { grid-template-columns:repeat(2,minmax(0,1fr)); }
   #shift-rating-figures > div:last-child { grid-column:1 / -1; }
 }
+
+/* Rekap per grup */
+#operator-recap table { min-width:860px; }
+#operator-recap :is(th,td) small { display:block; margin-top:2px; color:var(--muted); font-size:12px; font-weight:400; }
+#operator-recap td { font-variant-numeric:tabular-nums; }
+#operator-recap-status:empty { display:none; }
