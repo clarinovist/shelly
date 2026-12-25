@@ -150,12 +150,17 @@ def authenticated_user(c, body, request, *, role=None):
     return dict(row)
 
 
-def open_session(body, request, roles, cookie):
-    """Verify credentials for one door, then start a session bound to that door's cookie."""
+def open_session(body, request, roles, cookie, require=None):
+    """Verify credentials for one door, then start a session bound to that door's cookie.
+
+    `require(account)` may refuse a verified account before any session exists.
+    """
     with db.connect() as c:
         row = authenticated_user(c, body, request)
         if row['role'] not in roles:
             raise HTTPException(401, 'Nama pengguna atau kata sandi salah.')
+        if require:
+            require(row)
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
         c.execute('INSERT INTO sessions VALUES (?,?,?,?)',
                   (security.token_hash(token), row['username'], csrf, time.time() + 43200))
@@ -175,7 +180,7 @@ def close_session(user, cookie):
 
 @app.post('/shelly/api/login')
 def login(body: Login, request: Request):
-    return open_session(body, request, security.LOGIN_ROLES, security.COOKIE)
+    return open_session(body, request, security.DASHBOARD_ROLES, security.COOKIE)
 
 
 @app.post('/shelly/api/kiosk/login')
@@ -213,21 +218,35 @@ def identity(user):
 
 
 @app.get('/shelly/api/me')
-def me(user=Depends(security.account_session)):
-    return identity(user) | {'reimburse': security.can_reimburse(user)}
-
-
-@app.get('/shelly/api/reimburse/me')
-def reimburse_me(user=Depends(security.account_session)):
-    # Contract with the Reimburse app (it forwards the session cookie over loopback).
-    if not security.can_reimburse(user):
-        raise HTTPException(403, 'Akun ini belum diberi akses Reimburse.')
+def me(user=Depends(security.session)):
     return identity(user)
 
 
 @app.post('/shelly/api/logout')
-def logout(user=Depends(security.account_session)):
+def logout(user=Depends(security.session)):
     return close_session(user, security.COOKIE)
+
+
+def require_reimburse(user):
+    if not security.can_reimburse(user):
+        raise HTTPException(403, 'Akun ini belum diberi akses Reimburse.')
+
+
+@app.post('/shelly/api/reimburse/login')
+def reimburse_login(body: Login, request: Request):
+    return open_session(body, request, security.REIMBURSE_ROLES, security.REIMBURSE_COOKIE, require_reimburse)
+
+
+@app.get('/shelly/api/reimburse/me')
+def reimburse_me(user=Depends(security.reimburse_session)):
+    # Contract with the Reimburse app (it forwards its session cookie over loopback).
+    require_reimburse(user)
+    return identity(user)
+
+
+@app.post('/shelly/api/reimburse/logout')
+def reimburse_logout(user=Depends(security.reimburse_session)):
+    return close_session(user, security.REIMBURSE_COOKIE)
 
 
 class PasswordChange(BaseModel):
@@ -244,7 +263,7 @@ def confirm_current_password(c, request, user, password):
 
 
 @app.post('/shelly/api/password')
-def change_password(body: PasswordChange, request: Request, user=Depends(security.account_session)):
+def change_password(body: PasswordChange, request: Request, user=Depends(security.session)):
     security.throttle(request)
     target = body.target or user['username']
     if target != user['username'] and user['role'] != 'admin':

@@ -16,7 +16,7 @@ ACCOUNTS = {'admin': 'test-admin-password-long', 'viewer': 'test-viewer-password
 DOORS = {'dashboard': '/shelly/api/login', 'kiosk': '/shelly/api/kiosk/login', 'gudang': GUDANG + '/login'}
 ALLOWED = {('admin', 'dashboard'), ('viewer', 'dashboard'), ('inventory-control', 'dashboard'),
            ('operator-produksi', 'kiosk'), ('admin-gudang', 'gudang')}
-TOKEN_COOKIES = ('shelly_session', 'shelly_kiosk', 'shelly_gudang')
+TOKEN_COOKIES = ('shelly_session', 'shelly_kiosk', 'shelly_gudang', 'shelly_reimburse')
 
 
 @pytest.mark.parametrize('door', DOORS)
@@ -100,7 +100,8 @@ def test_warehouse_token_is_refused_by_dashboard_and_kiosk_cookies(client, wareh
         assert all(client.get(path).status_code == 403 for path in paths), cookie
 
 
-PUBLIC = {'/shelly/api/login', '/shelly/api/kiosk/login', '/shelly/api/health', '/shelly/api/thermo/ingest'}
+PUBLIC = {'/shelly/api/login', '/shelly/api/kiosk/login', '/shelly/api/reimburse/login', '/shelly/api/health',
+          '/shelly/api/thermo/ingest'}
 
 
 def api_routes():

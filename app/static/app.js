@@ -35,24 +35,11 @@ function showLogin() {
   window.productionWorkflow?.reset();
   window.ownersPage?.reset();
   window.alertsPage?.reset();
-  syncReimburseNav(false);
   resetReimburseAccounts();
   document.title = 'Masuk — Suryakita Energy Monitor';
   window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
 }
-// Reimburse-only accounts have no dashboard. Redirect only while allowed, so a revoked account cannot loop.
-function openReimburseOnly(user) {
-  if (user.reimburse) { location.replace('/shelly/reimburse/'); return; }
-  showLogin();
-  $('login-error').textContent = 'Akses Reimburse untuk akun ini sudah dicabut. Hubungi admin.';
-}
-function syncReimburseNav(allowed, restrictedMenu = false) {
-  $('nav-reimburse').hidden = !allowed;
-  // Seven phone items need their own grid; the restricted Inventory Control menu stays short.
-  document.documentElement.classList.toggle('nav-seven', Boolean(allowed) && !restrictedMenu);
-}
 async function showApp(user) {
-  if (user.role === 'reimburse') return openReimburseOnly(user);
   state.user = user; state.settingsLoaded = false; state.paused = false; clearSettingsDirtyState();
   const inventoryControl = user.role === 'inventory';
   $('save-settings').disabled = true;
@@ -65,7 +52,6 @@ async function showApp(user) {
   document.querySelectorAll('[data-page]').forEach(el => {
     el.hidden = inventoryControl && !['production', 'inventory'].includes(el.dataset.page);
   });
-  syncReimburseNav(user.reimburse, inventoryControl);
   $('settings-form').hidden = user.role !== 'admin'; $('viewer-settings-note').hidden = user.role === 'admin';
   document.querySelectorAll('[data-settings-admin]').forEach(el => { el.hidden = user.role !== 'admin'; });
   selectSection('settings', user.role === 'admin' ? 'energy' : 'account');
@@ -653,10 +639,7 @@ $('reimburse-form').addEventListener('submit', async (e) => {
 });
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault(); const button = e.target.querySelector('button'); button.disabled = true; $('login-error').textContent = '';
-  try {
-    await api('login', { method: 'POST', body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value }) });
-    $('password').value = ''; await showApp(await api('me'));
-  }
+  try { const user = await api('login', { method: 'POST', body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value }) }); $('password').value = ''; await showApp(user); }
   catch (error) { $('login-error').textContent = error.message; }
   finally { button.disabled = false; }
 });

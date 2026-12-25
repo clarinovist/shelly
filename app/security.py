@@ -17,6 +17,7 @@ from . import db
 COOKIE = 'shelly_session'
 KIOSK_COOKIE = 'shelly_kiosk'
 GUDANG_COOKIE = 'shelly_gudang'
+REIMBURSE_COOKIE = 'shelly_reimburse'
 BASE = '/shelly'
 SECURE_COOKIE = os.environ.get('COOKIE_SECURE', 'true').lower() == 'true'
 PUBLIC_ORIGIN = os.environ.get('PUBLIC_ORIGIN', 'https://suryakita.biz.id').rstrip('/')
@@ -31,8 +32,8 @@ INVENTORY_USERNAME = 'inventory-control'
 GUDANG_ROLES = frozenset(('gudang',))
 GUDANG_USERNAME = 'admin-gudang'
 REIMBURSE_ROLE = 'reimburse'
-# Who may use the dashboard login door; only DASHBOARD_ROLES may read or change Shelly data.
-LOGIN_ROLES = DASHBOARD_ROLES | {REIMBURSE_ROLE}
+# Who may use the Reimburse login door; whether an account has access is checked separately.
+REIMBURSE_ROLES = DASHBOARD_ROLES | {REIMBURSE_ROLE}
 # Admin always has Reimburse access; these roles only when listed; kiosk and gudang never.
 REIMBURSE_GRANTABLE_ROLES = frozenset(('viewer', 'inventory', REIMBURSE_ROLE))
 REIMBURSE_ACCESS_KEY = 'reimburse_access'
@@ -131,14 +132,6 @@ def session(request: Request):
     return user
 
 
-def account_session(request: Request):
-    """Any account of the dashboard door, including Reimburse-only; grants no data access."""
-    user = authenticated_session(request, COOKIE)
-    if user['role'] not in LOGIN_ROLES:
-        raise HTTPException(403, DASHBOARD_DENIED.get(user['role'], 'Akun ini tidak memiliki akses ke dashboard.'))
-    return user
-
-
 def reimburse_access(c):
     """Usernames granted Reimburse access. An unreadable value grants nobody."""
     row = c.execute('SELECT value FROM meta WHERE key=?', (REIMBURSE_ACCESS_KEY,)).fetchone()
@@ -204,6 +197,14 @@ def gudang_session(request: Request):
     user = authenticated_session(request, GUDANG_COOKIE, 'Aplikasi Gudang terkunci. Silakan masuk kembali.')
     if user['role'] not in GUDANG_ROLES:
         raise HTTPException(403, 'Aplikasi Gudang hanya tersedia untuk akun admin gudang.')
+    return user
+
+
+def reimburse_session(request: Request):
+    """Role only; access is checked by the route, so a revoked account can still sign out."""
+    user = authenticated_session(request, REIMBURSE_COOKIE, 'Reimburse terkunci. Silakan masuk kembali.')
+    if user['role'] not in REIMBURSE_ROLES:
+        raise HTTPException(403, 'Akun ini tidak bisa membuka Reimburse.')
     return user
 
 

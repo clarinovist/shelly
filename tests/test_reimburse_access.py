@@ -1,4 +1,4 @@
-"""Reimburse access: one Shelly login, no data access for Reimburse-only accounts. Temporary SQLite only."""
+"""Reimburse access: its own login door and cookie, no data access for Reimburse-only accounts. Temporary SQLite only."""
 import json
 import re
 import threading
@@ -17,28 +17,51 @@ PASSWORDS = {'admin': 'test-admin-password-long', 'viewer': 'test-viewer-passwor
              'inventory-control': 'test-inventory-password-long'}
 NEW_PASSWORD = 'reimburse-password-long'
 BUILTINS = ('admin', 'viewer', 'operator-produksi', 'inventory-control', 'admin-gudang')
+DASHBOARD_LOGIN = '/shelly/api/login'
+REIMBURSE_LOGIN = '/shelly/api/reimburse/login'
+NO_ACCESS = 'Akun ini belum diberi akses Reimburse.'
+BAD_LOGIN = 'Nama pengguna atau kata sandi salah.'
+ALL_COOKIES = ('shelly_session', 'shelly_kiosk', 'shelly_gudang', 'shelly_reimburse')
 
-# Every other /shelly/api route must answer 403 to a Reimburse-only session.
+# Every other /shelly/api route must refuse a Reimburse-only session.
 OPEN_TO_REIMBURSE = {
-    ('GET', '/shelly/api/health'), ('HEAD', '/shelly/api/health'), ('GET', '/shelly/api/me'),
-    ('POST', '/shelly/api/logout'), ('POST', '/shelly/api/password'), ('GET', '/shelly/api/reimburse/me'),
-    ('POST', '/shelly/api/login'), ('POST', '/shelly/api/kiosk/login'), ('POST', '/shelly/api/gudang/login'),
+    ('GET', '/shelly/api/health'), ('HEAD', '/shelly/api/health'),
+    ('GET', '/shelly/api/reimburse/me'), ('POST', '/shelly/api/reimburse/logout'),
+    ('POST', '/shelly/api/reimburse/login'), ('POST', '/shelly/api/login'),
+    ('POST', '/shelly/api/kiosk/login'), ('POST', '/shelly/api/gudang/login'),
     ('POST', '/shelly/api/thermo/ingest'),  # device token, no user session
 }
-# These doors read their own cookie, so the dashboard session does not exist for them: 401.
-OTHER_COOKIE_PREFIXES = ('/shelly/api/production/kiosk/', '/shelly/api/kiosk/', '/shelly/api/gudang/')
 
 
-def sign_in(client, username, password=None):
-    """Return self-contained headers so several sessions can be used side by side."""
+def attempt(client, username, password=None, door=DASHBOARD_LOGIN):
     client.cookies.clear()
-    response = client.post('/shelly/api/login', headers={'Origin': ORIGIN},
+    response = client.post(door, headers={'Origin': ORIGIN},
                            json={'username': username, 'password': password or PASSWORDS.get(username, NEW_PASSWORD)})
-    assert response.status_code == 200, response.text
-    token = client.cookies['shelly_session']
     client.cookies.clear()
+    return response
+
+
+def sign_in(client, username, password=None, door=DASHBOARD_LOGIN, cookie='shelly_session'):
+    """Return self-contained headers so several sessions can be used side by side."""
+    response = attempt(client, username, password, door)
+    assert response.status_code == 200, response.text
     return {'Origin': ORIGIN, 'X-CSRF-Token': response.json()['csrf'], 'Content-Type': 'application/json',
-            'Cookie': f'shelly_session={token}'}
+            'Cookie': f'{cookie}={response.cookies[cookie]}'}
+
+
+def open_reimburse(client, username, password=None):
+    return sign_in(client, username, password, REIMBURSE_LOGIN, 'shelly_reimburse')
+
+
+def with_cookies(headers, *names):
+    """The same session token presented under other cookie names."""
+    token = headers['Cookie'].split('=', 1)[1]
+    return {**headers, 'Cookie': '; '.join(f'{name}={token}' for name in names)}
+
+
+def session_count(username):
+    with db.connect() as c:
+        return c.execute('SELECT COUNT(*) FROM sessions WHERE username=?', (username,)).fetchone()[0]
 
 
 def create(client, admin, username='budi-lapangan', password=NEW_PASSWORD, current=PASSWORDS['admin']):
@@ -64,6 +87,10 @@ def reimburse_me(client, headers):
     return client.get('/shelly/api/reimburse/me', headers=headers)
 
 
+def reimburse_logout(client, headers):
+    return client.post('/shelly/api/reimburse/logout', headers=headers, json={})
+
+
 def stored_access():
     with db.connect() as c:
         row = c.execute("SELECT value FROM meta WHERE key='reimburse_access'").fetchone()
@@ -83,30 +110,115 @@ def admin(client):
 @pytest.fixture
 def reimburse(client, admin):
     assert create(client, admin).status_code == 200
-    return sign_in(client, 'budi-lapangan')
+    return open_reimburse(client, 'budi-lapangan')
 
 
-def test_reimburse_account_uses_the_same_login_and_cookie(client, reimburse):
-    assert client.get('/shelly/api/me', headers=reimburse).json() == {
-        'username': 'budi-lapangan', 'role': 'reimburse', 'csrf': reimburse['X-CSRF-Token'], 'reimburse': True}
-    assert reimburse_me(client, reimburse).json() == {
-        'username': 'budi-lapangan', 'role': 'reimburse', 'csrf': reimburse['X-CSRF-Token']}
-    assert client.post('/shelly/api/logout', headers=reimburse, json={}).status_code == 200
-    assert reimburse_me(client, reimburse).status_code == 401
-    assert client.get('/shelly/api/me', headers=reimburse).status_code == 401
+def test_reimburse_account_signs_in_at_its_own_door(client, admin):
+    assert create(client, admin).status_code == 200
+    response = attempt(client, 'budi-lapangan', door=REIMBURSE_LOGIN)
+    body = response.json()
+    assert response.status_code == 200 and set(body) == {'username', 'role', 'csrf'}
+    assert (body['username'], body['role']) == ('budi-lapangan', 'reimburse')
+    cookies = response.headers.get_list('set-cookie')
+    assert len(cookies) == 1 and cookies[0].startswith('shelly_reimburse=')
+    for attribute in ('HttpOnly', 'Max-Age=43200', 'Path=/shelly', 'SameSite=strict', 'Secure'):
+        assert attribute in cookies[0], attribute
+    headers = {'Cookie': f"shelly_reimburse={response.cookies['shelly_reimburse']}"}
+    assert reimburse_me(client, headers).json() == body
 
 
 def test_reimburse_me_needs_a_session(client):
     assert client.get('/shelly/api/reimburse/me').status_code == 401
-    assert reimburse_me(client, {'Cookie': 'shelly_session=forged'}).status_code == 401
+    assert reimburse_me(client, {'Cookie': 'shelly_reimburse=forged'}).status_code == 401
+
+
+@pytest.mark.parametrize('username', ['admin', 'viewer'])
+def test_doors_do_not_share_cookies(client, admin, username):
+    if username != 'admin':
+        assert grant(client, admin, username).status_code == 200
+    dashboard = sign_in(client, username)
+    own = open_reimburse(client, username)
+    assert reimburse_me(client, dashboard).status_code == 401
+    assert client.get('/shelly/api/me', headers=own).status_code == 401
+    assert client.get('/shelly/api/dashboard', headers=own).status_code == 401
+
+
+def test_logging_out_of_one_door_keeps_the_other(client, admin):
+    own = open_reimburse(client, 'admin')
+    response = reimburse_logout(client, own)
+    assert response.status_code == 200
+    cookies = response.headers.get_list('set-cookie')
+    assert len(cookies) == 1 and cookies[0].startswith('shelly_reimburse=') and 'Max-Age=0' in cookies[0]
+    assert reimburse_me(client, own).status_code == 401
+    assert client.get('/shelly/api/me', headers=admin).status_code == 200
+
+    own = open_reimburse(client, 'admin')
+    assert client.post('/shelly/api/logout', headers=admin, json={}).status_code == 200
+    assert client.get('/shelly/api/me', headers=admin).status_code == 401
+    assert reimburse_me(client, own).status_code == 200
+
+
+@pytest.mark.parametrize('broken', [{'X-CSRF-Token': 'forged'}, {'Origin': 'https://evil.example'},
+                                    {'X-CSRF-Token': ''}, {'Origin': ''}])
+def test_reimburse_logout_needs_csrf_token_and_origin(client, reimburse, broken):
+    assert reimburse_logout(client, {**reimburse, **broken}).status_code == 403
+    assert reimburse_me(client, reimburse).status_code == 200
+
+
+def test_reimburse_login_needs_the_right_origin(client, admin):
+    assert create(client, admin).status_code == 200
+    response = client.post(REIMBURSE_LOGIN, headers={'Origin': 'https://evil.example'},
+                           json={'username': 'budi-lapangan', 'password': NEW_PASSWORD})
+    assert response.status_code == 403
+    assert session_count('budi-lapangan') == 0
+
+
+@pytest.mark.parametrize('username,password', [('viewer', 'wrong-password-value'),
+                                               ('tidak-ada', 'wrong-password-value'),
+                                               ('operator-produksi', 'test-kiosk-password-long'),
+                                               ('admin-gudang', 'test-gudang-password-long')])
+def test_reimburse_login_refuses_with_one_message_and_no_session(client, username, password):
+    response = attempt(client, username, password, REIMBURSE_LOGIN)
+    assert response.status_code == 401 and response.json() == {'detail': BAD_LOGIN}
+    assert 'set-cookie' not in response.headers
+    assert session_count(username) == 0
+
+
+@pytest.mark.parametrize('username', ['viewer', 'inventory-control'])
+def test_right_password_without_access_creates_no_session(client, username):
+    response = attempt(client, username, door=REIMBURSE_LOGIN)
+    assert response.status_code == 403 and response.json() == {'detail': NO_ACCESS}
+    assert 'set-cookie' not in response.headers
+    assert session_count(username) == 0
+
+
+def test_failed_reimburse_logins_are_throttled(client):
+    for _ in range(10):
+        assert attempt(client, 'admin', 'wrong-password-value', REIMBURSE_LOGIN).status_code == 401
+    assert attempt(client, 'admin', door=REIMBURSE_LOGIN).status_code == 429
+    assert session_count('admin') == 0
+
+
+def test_successful_reimburse_logins_do_not_use_up_the_quota(client):
+    for _ in range(12):
+        assert attempt(client, 'admin', door=REIMBURSE_LOGIN).status_code == 200
+
+
+@pytest.mark.parametrize('username,password', [('budi-lapangan', NEW_PASSWORD),
+                                               ('operator-produksi', 'test-kiosk-password-long'),
+                                               ('admin-gudang', 'test-gudang-password-long')])
+def test_dashboard_login_refuses_accounts_of_other_apps(client, reimburse, username, password):
+    before = session_count(username)
+    response = attempt(client, username, password)
+    assert response.status_code == 401 and response.json() == {'detail': BAD_LOGIN}
+    assert 'set-cookie' not in response.headers
+    assert session_count(username) == before
 
 
 def test_reimburse_role_cannot_use_the_kiosk_or_gudang_doors(client, reimburse):
     for door in ('/shelly/api/kiosk/login', '/shelly/api/gudang/login'):
         security.ATTEMPTS.clear()
-        response = client.post(door, headers={'Origin': ORIGIN},
-                               json={'username': 'budi-lapangan', 'password': NEW_PASSWORD})
-        assert response.status_code == 401, door
+        assert attempt(client, 'budi-lapangan', door=door).status_code == 401, door
 
 
 def api_routes():
@@ -116,17 +228,19 @@ def api_routes():
                 yield method, route.path
 
 
-def test_every_other_api_route_rejects_a_reimburse_only_session(client, reimburse):
+# Its own cookie is invisible elsewhere (401); the token moved to another cookie meets the role check (403).
+@pytest.mark.parametrize('cookies,expected', [(('shelly_reimburse',), 401), (ALL_COOKIES, 403)])
+def test_every_other_api_route_rejects_a_reimburse_only_session(client, reimburse, cookies, expected):
     routes = set(api_routes())
     assert OPEN_TO_REIMBURSE <= routes, 'stale exception list'
     swept = sorted(routes - OPEN_TO_REIMBURSE)
     assert len(swept) > 50
+    headers = with_cookies(reimburse, *cookies)
     wrong = {}
     for method, path in swept:
         url = re.sub(r'\{[^}]+\}', '1', path)
         body = None if method == 'GET' else {}
-        status = client.request(method, url, headers=reimburse, json=body).status_code
-        expected = 401 if path.startswith(OTHER_COOKIE_PREFIXES) else 403
+        status = client.request(method, url, headers=headers, json=body).status_code
         if status != expected:
             wrong[(method, path)] = status
     assert wrong == {}
@@ -135,30 +249,34 @@ def test_every_other_api_route_rejects_a_reimburse_only_session(client, reimburs
 @pytest.mark.parametrize('username', ['viewer', 'inventory-control'])
 def test_existing_accounts_need_an_explicit_grant_and_lose_it_immediately(client, admin, username):
     person = sign_in(client, username)
-    assert client.get('/shelly/api/me', headers=person).json()['reimburse'] is False
-    assert reimburse_me(client, person).status_code == 403
+    assert attempt(client, username, door=REIMBURSE_LOGIN).status_code == 403
 
     assert grant(client, admin, username).status_code == 200
-    assert client.get('/shelly/api/me', headers=person).json()['reimburse'] is True
-    assert reimburse_me(client, person).status_code == 200
+    own = open_reimburse(client, username)
+    assert reimburse_me(client, own).json()['username'] == username
     assert client.get('/shelly/api/production/report', headers=person).status_code == 200
 
     assert grant(client, admin, username, False).status_code == 200
-    assert reimburse_me(client, person).status_code == 403
-    assert client.get('/shelly/api/me', headers=person).json()['reimburse'] is False
+    response = reimburse_me(client, own)
+    assert response.status_code == 403 and response.json() == {'detail': NO_ACCESS}
+    assert attempt(client, username, door=REIMBURSE_LOGIN).status_code == 403
+    assert client.get('/shelly/api/me', headers=person).status_code == 200
 
 
-def test_revoking_a_reimburse_only_account_applies_to_its_active_session(client, admin, reimburse):
+def test_revoked_account_is_blocked_at_once_but_can_still_log_out(client, admin, reimburse):
     assert grant(client, admin, 'budi-lapangan', False).status_code == 200
     assert reimburse_me(client, reimburse).status_code == 403
-    assert client.get('/shelly/api/me', headers=reimburse).json()['reimburse'] is False
-    assert client.get('/shelly/api/dashboard', headers=reimburse).status_code == 403
+    assert reimburse_logout(client, reimburse).status_code == 200
+    assert session_count('budi-lapangan') == 0
+    assert reimburse_me(client, reimburse).status_code == 401
+    assert attempt(client, 'budi-lapangan', door=REIMBURSE_LOGIN).status_code == 403
 
 
 def test_admin_is_always_allowed_and_cannot_be_toggled(client, admin):
-    assert reimburse_me(client, admin).status_code == 200
+    own = open_reimburse(client, 'admin')
+    assert reimburse_me(client, own).status_code == 200
     assert grant(client, admin, 'admin', False).status_code == 400
-    assert reimburse_me(client, admin).status_code == 200
+    assert reimburse_me(client, own).status_code == 200
 
 
 def test_kiosk_and_gudang_are_never_allowed_and_keep_working(client, admin):
@@ -170,6 +288,7 @@ def test_kiosk_and_gudang_are_never_allowed_and_keep_working(client, admin):
         assert grant(client, admin, username).status_code == 400
     for door, username, password in (('kiosk', 'operator-produksi', 'test-kiosk-password-long'),
                                      ('gudang', 'admin-gudang', 'test-gudang-password-long')):
+        assert attempt(client, username, password, REIMBURSE_LOGIN).status_code == 401
         client.cookies.clear()
         response = client.post(f'/shelly/api/{door}/login', headers={'Origin': ORIGIN},
                                json={'username': username, 'password': password})
@@ -219,13 +338,13 @@ def test_two_admins_granting_at_once_do_not_overwrite_each_other(client, admin, 
 
 @pytest.mark.parametrize('raw', ['not json', '', 'null', '"viewer"', '{"viewer": true}', '["viewer", 7]'])
 def test_broken_access_list_fails_closed_without_server_errors(client, admin, raw):
-    viewer = sign_in(client, 'viewer')
+    assert grant(client, admin, 'viewer').status_code == 200
+    viewer = open_reimburse(client, 'viewer')
     with db.connect() as c:
-        c.execute("INSERT INTO meta VALUES ('reimburse_access', ?)", (raw,))
+        c.execute("UPDATE meta SET value=? WHERE key='reimburse_access'", (raw,))
     assert reimburse_me(client, viewer).status_code == 403
-    response = client.get('/shelly/api/me', headers=viewer)
-    assert response.status_code == 200 and response.json()['reimburse'] is False
-    assert reimburse_me(client, admin).status_code == 200
+    assert attempt(client, 'viewer', door=REIMBURSE_LOGIN).status_code == 403
+    assert reimburse_me(client, open_reimburse(client, 'admin')).status_code == 200
     assert client.get('/shelly/api/accounts', headers=admin).status_code == 200
     assert grant(client, admin, 'viewer').status_code == 200
     assert stored_access() == ['viewer']
@@ -244,7 +363,7 @@ def test_account_writes_need_csrf_token_and_origin(client, admin, reimburse, bro
 
 @pytest.mark.parametrize('username', ['viewer', 'inventory-control', 'budi-lapangan'])
 def test_only_admin_manages_accounts(client, reimburse, username):
-    person = reimburse if username == 'budi-lapangan' else sign_in(client, username)
+    person = with_cookies(reimburse, 'shelly_session') if username == 'budi-lapangan' else sign_in(client, username)
     own = PASSWORDS.get(username, NEW_PASSWORD)
     assert client.get('/shelly/api/accounts', headers=person).status_code == 403
     assert create(client, person, 'orang-baru', current=own).status_code == 403
@@ -277,7 +396,7 @@ def test_builtin_name_is_reserved_even_before_its_account_exists(client, admin):
 
 def test_duplicate_account_is_refused_and_keeps_its_password(client, admin, reimburse):
     assert create(client, admin, password='another-password-long').status_code == 409
-    assert sign_in(client, 'budi-lapangan')
+    assert open_reimburse(client, 'budi-lapangan')
 
 
 @pytest.mark.parametrize('username', ['ab', 'Budi', 'budi lapangan', '-budi', 'a' * 33, 'budi_1', 'budi\n'])
@@ -321,34 +440,38 @@ def test_delete_removes_sessions_access_and_account(client, admin, reimburse):
         assert c.execute("SELECT COUNT(*) FROM sessions WHERE username='budi-lapangan'").fetchone()[0] == 0
     assert reimburse_me(client, reimburse).status_code == 401
     security.ATTEMPTS.clear()
-    assert client.post('/shelly/api/login', headers={'Origin': ORIGIN},
-                       json={'username': 'budi-lapangan', 'password': NEW_PASSWORD}).status_code == 401
+    assert attempt(client, 'budi-lapangan', door=REIMBURSE_LOGIN).status_code == 401
 
 
 def test_admin_resets_a_reimburse_password_and_signs_it_out(client, admin, reimburse):
     response = change_password(client, admin, PASSWORDS['admin'], 'fresh-password-from-admin', 'budi-lapangan')
     assert response.status_code == 200 and response.json()['logout'] is False
     assert reimburse_me(client, reimburse).status_code == 401
-    assert sign_in(client, 'budi-lapangan', 'fresh-password-from-admin')
+    assert session_count('budi-lapangan') == 0
+    assert attempt(client, 'budi-lapangan', door=REIMBURSE_LOGIN).status_code == 401
+    assert open_reimburse(client, 'budi-lapangan', 'fresh-password-from-admin')
 
 
-def test_reimburse_account_changes_only_its_own_password(client, reimburse):
-    for target in ('admin', 'viewer', 'tidak-ada'):
-        assert change_password(client, reimburse, NEW_PASSWORD, 'my-own-new-password', target).status_code == 403
-    response = change_password(client, reimburse, NEW_PASSWORD, 'my-own-new-password', 'budi-lapangan')
-    assert response.status_code == 200 and response.json()['logout'] is True
-    assert reimburse_me(client, reimburse).status_code == 401
-    assert sign_in(client, 'budi-lapangan', 'my-own-new-password')
-    assert sign_in(client, 'admin') and sign_in(client, 'viewer')
+def test_reimburse_account_cannot_change_passwords_through_shelly(client, reimburse):
+    for cookies, expected in (('shelly_reimburse', 401), ('shelly_session', 403)):
+        headers = with_cookies(reimburse, cookies)
+        for target in ('budi-lapangan', 'admin'):
+            response = change_password(client, headers, NEW_PASSWORD, 'my-own-new-password', target)
+            assert response.status_code == expected, (cookies, target)
+    assert open_reimburse(client, 'budi-lapangan')
+    assert sign_in(client, 'admin')
 
 
 def test_password_target_rules_for_existing_accounts(client, admin):
+    assert grant(client, admin, 'viewer').status_code == 200
     viewer = sign_in(client, 'viewer')
+    viewer_reimburse = open_reimburse(client, 'viewer')
     assert change_password(client, viewer, PASSWORDS['viewer'], 'x' * 20, 'admin').status_code == 403
     assert change_password(client, admin, PASSWORDS['admin'], 'x' * 20, 'tidak-ada').status_code == 404
     assert change_password(client, admin, PASSWORDS['admin'], 'x' * 20, 'Not Valid').status_code == 422
     assert change_password(client, admin, PASSWORDS['admin'], 'x' * 20, 'viewer').status_code == 200
     assert client.get('/shelly/api/me', headers=viewer).status_code == 401
+    assert reimburse_me(client, viewer_reimburse).status_code == 401
 
 
 def test_access_list_does_not_leak_through_other_endpoints(client, admin, reimburse):
@@ -361,4 +484,4 @@ def test_access_list_does_not_leak_through_other_endpoints(client, admin, reimbu
 def test_dashboard_login_helper_still_works_for_existing_roles(client):
     headers = login(client, 'viewer')
     assert client.get('/shelly/api/me').json() == {
-        'username': 'viewer', 'role': 'viewer', 'csrf': headers['X-CSRF-Token'], 'reimburse': False}
+        'username': 'viewer', 'role': 'viewer', 'csrf': headers['X-CSRF-Token']}
