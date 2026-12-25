@@ -139,7 +139,7 @@ def test_admin_can_reset_the_warehouse_password_which_signs_the_account_out(clie
     assert gudang_login(client)[0].status_code == 401
     assert gudang_login(client, password='new-gudang-password-long')[0].status_code == 200
     assert client.post('/shelly/api/password', headers=admin, json={
-        'current_password': 'test-admin-password-long', 'new_password': 'another-long-password', 'target': 'nobody-here'}).status_code == 422
+        'current_password': 'test-admin-password-long', 'new_password': 'another-long-password', 'target': 'nobody-here'}).status_code == 404
 
 
 def test_account_exists_only_when_its_password_is_configured(client, monkeypatch):

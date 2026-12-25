@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import hmac
+import json
+import logging
 import os
 import secrets
 import time
@@ -28,6 +30,14 @@ KIOSK_USERNAME = 'operator-produksi'
 INVENTORY_USERNAME = 'inventory-control'
 GUDANG_ROLES = frozenset(('gudang',))
 GUDANG_USERNAME = 'admin-gudang'
+REIMBURSE_ROLE = 'reimburse'
+# Who may use the dashboard login door; only DASHBOARD_ROLES may read or change Shelly data.
+LOGIN_ROLES = DASHBOARD_ROLES | {REIMBURSE_ROLE}
+# Admin always has Reimburse access; these roles only when listed; kiosk and gudang never.
+REIMBURSE_GRANTABLE_ROLES = frozenset(('viewer', 'inventory', REIMBURSE_ROLE))
+REIMBURSE_ACCESS_KEY = 'reimburse_access'
+USERNAME_PATTERN = r'^[a-z0-9][a-z0-9-]{2,31}$'
+BUILTIN_USERNAMES = frozenset(('admin', 'viewer', KIOSK_USERNAME, INVENTORY_USERNAME, GUDANG_USERNAME))
 # Each scrypt call needs 16 MB; unbounded parallel logins could exhaust the container.
 SCRYPT_PARALLEL = 4
 SCRYPT_WAIT_SECONDS = 10
@@ -35,6 +45,7 @@ SCRYPT_SLOTS = threading.BoundedSemaphore(SCRYPT_PARALLEL)
 DASHBOARD_DENIED = {
     'kiosk': 'Akun ini hanya dapat digunakan di Ruang Produksi.',
     'gudang': 'Akun ini hanya dapat digunakan di Aplikasi Gudang.',
+    REIMBURSE_ROLE: 'Akun ini hanya dapat digunakan di aplikasi Reimburse.',
 }
 
 
@@ -118,6 +129,47 @@ def session(request: Request):
     if user['role'] not in DASHBOARD_ROLES:
         raise HTTPException(403, DASHBOARD_DENIED.get(user['role'], 'Akun ini tidak memiliki akses ke dashboard.'))
     return user
+
+
+def account_session(request: Request):
+    """Any account of the dashboard door, including Reimburse-only; grants no data access."""
+    user = authenticated_session(request, COOKIE)
+    if user['role'] not in LOGIN_ROLES:
+        raise HTTPException(403, DASHBOARD_DENIED.get(user['role'], 'Akun ini tidak memiliki akses ke dashboard.'))
+    return user
+
+
+def reimburse_access(c):
+    """Usernames granted Reimburse access. An unreadable value grants nobody."""
+    row = c.execute('SELECT value FROM meta WHERE key=?', (REIMBURSE_ACCESS_KEY,)).fetchone()
+    if not row:
+        return frozenset()
+    try:
+        names = json.loads(row['value'])
+    except (ValueError, TypeError):
+        names = None
+    if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        logging.getLogger(__name__).error('Stored %s is invalid; no access granted', REIMBURSE_ACCESS_KEY)
+        return frozenset()
+    return frozenset(names)
+
+
+def set_reimburse_access(c, username, allowed):
+    """Call inside BEGIN IMMEDIATE so concurrent admins cannot overwrite each other."""
+    names = reimburse_access(c)
+    updated = names | {username} if allowed else names - {username}
+    db.set_meta(c, REIMBURSE_ACCESS_KEY, sorted(updated))
+
+
+def reimburse_allowed(user, granted):
+    if user['role'] == 'admin':
+        return True
+    return user['role'] in REIMBURSE_GRANTABLE_ROLES and user['username'] in granted
+
+
+def can_reimburse(user):
+    with db.connect() as c:
+        return reimburse_allowed(user, reimburse_access(c))
 
 
 def monitoring(request: Request):

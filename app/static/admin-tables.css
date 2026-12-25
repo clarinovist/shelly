@@ -34,6 +34,12 @@
 #owners-panel { max-width:none; }
 #page-production .production-settings-grid { grid-template-columns:minmax(0,1fr); }
 #page-production .production-settings-grid > article + article { border-left:0; border-top:1px solid var(--line); }
+/* Akses Reimburse: two columns that fit a 320px phone without sideways scrolling. */
+#reimburse-accounts table { min-width:0; }
+#reimburse-accounts tbody th { min-width:0; }
+.account-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.account-actions .check-label { min-height:44px; margin:0; }
+#reimburse-delete-dialog { width:min(560px,calc(100vw - 24px)); }
 @media(max-width:767px) {
   .admin-list-tools { gap:10px; }
   .admin-list-tools > div:first-child { flex-basis:100%; }

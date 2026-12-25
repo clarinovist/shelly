@@ -35,10 +35,24 @@ function showLogin() {
   window.productionWorkflow?.reset();
   window.ownersPage?.reset();
   window.alertsPage?.reset();
+  syncReimburseNav(false);
+  resetReimburseAccounts();
   document.title = 'Masuk — Suryakita Energy Monitor';
   window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
 }
+// Reimburse-only accounts have no dashboard. Redirect only while allowed, so a revoked account cannot loop.
+function openReimburseOnly(user) {
+  if (user.reimburse) { location.replace('/shelly/reimburse/'); return; }
+  showLogin();
+  $('login-error').textContent = 'Akses Reimburse untuk akun ini sudah dicabut. Hubungi admin.';
+}
+function syncReimburseNav(allowed, restrictedMenu = false) {
+  $('nav-reimburse').hidden = !allowed;
+  // Seven phone items need their own grid; the restricted Inventory Control menu stays short.
+  document.documentElement.classList.toggle('nav-seven', Boolean(allowed) && !restrictedMenu);
+}
 async function showApp(user) {
+  if (user.role === 'reimburse') return openReimburseOnly(user);
   state.user = user; state.settingsLoaded = false; state.paused = false; clearSettingsDirtyState();
   const inventoryControl = user.role === 'inventory';
   $('save-settings').disabled = true;
@@ -51,6 +65,7 @@ async function showApp(user) {
   document.querySelectorAll('[data-page]').forEach(el => {
     el.hidden = inventoryControl && !['production', 'inventory'].includes(el.dataset.page);
   });
+  syncReimburseNav(user.reimburse, inventoryControl);
   $('settings-form').hidden = user.role !== 'admin'; $('viewer-settings-note').hidden = user.role === 'admin';
   document.querySelectorAll('[data-settings-admin]').forEach(el => { el.hidden = user.role !== 'admin'; });
   selectSection('settings', user.role === 'admin' ? 'energy' : 'account');
@@ -125,6 +140,7 @@ async function goPage(page, context = {}) {
   if (page === 'settings' && state.user.role === 'admin') {
     try { if (!state.settingsLoaded) await loadSettings(); await window.ownersPage?.load(); }
     catch (e) { $('settings-feedback').textContent = 'Gagal memuat pengaturan. Buka ulang menu ini untuk mencoba lagi.'; toast(e.message, true); }
+    await loadReimburseAccounts();
   }
   if (page === 'production') {
     await window.productionPage?.open();
@@ -523,9 +539,124 @@ async function discardUnsavedSettings() {
   try { await loadSettings(); $('settings-feedback').textContent = 'Perubahan dibatalkan.'; }
   catch (error) { $('settings-feedback').textContent = error.message; toast(error.message, true); }
 }
+// Pengaturan: Akses Reimburse (admin only). The admin table helpers load after this file, so build on first use.
+const GRANTABLE_ROLES = ['viewer', 'inventory', 'reimburse'];
+const ROLE_LABELS = { admin: 'Administrator', viewer: 'Viewer', inventory: 'Inventory Control', kiosk: 'Ruang Produksi', gudang: 'Admin gudang', reimburse: 'Khusus Reimburse' };
+let accountsUi;
+function reimburseUi() {
+  accountsUi ||= {
+    table: adminTables.create('reimburse-accounts', {
+      label: 'Akun', columns: ['Akun', 'Akses Reimburse'], search: a => a.username, status: a => a.reimburse ? 'yes' : 'no',
+      filters: [['yes', 'Bisa membuka'], ['no', 'Tidak bisa']], empty: 'Belum ada akun.',
+      cells: a => [`<strong>${esc(a.username)}</strong><small>${esc(ROLE_LABELS[a.role] || a.role)}</small>`, accessCell(a)],
+    }),
+    editor: adminTables.editor('reimburse-editor', { title: '+ Tambah akun Reimburse', field: 'reimburse-username', cancel: 'reimburse-reset', reset: () => $('reimburse-form').reset() }),
+  };
+  return accountsUi;
+}
+function accessCell(account) {
+  if (account.role === 'admin') return '<span class="badge live">Selalu bisa</span>';
+  if (!GRANTABLE_ROLES.includes(account.role)) return '<span class="badge neutral">Tidak bisa</span>';
+  const name = esc(account.username);
+  const remove = account.role === 'reimburse' ? `<button class="button danger-button" type="button" data-account-delete="${name}" aria-label="Hapus akun ${name}">Hapus akun</button>` : '';
+  return `<div class="account-actions"><label class="check-label"><input type="checkbox" data-account-access="${name}" aria-label="Akses Reimburse untuk ${name}"${account.reimburse ? ' checked' : ''}> ${account.reimburse ? 'Diizinkan' : 'Tidak diizinkan'}</label>${remove}</div>`;
+}
+// Reimburse-only accounts are added after the built-in ones in the existing password form.
+function addPasswordTargets(names) {
+  const select = $('password-target'), selected = select.value;
+  select.querySelectorAll('[data-reimburse]').forEach(option => option.remove());
+  select.append(...names.map(name => {
+    const option = new Option(name, name);
+    option.dataset.reimburse = '';
+    return option;
+  }));
+  if ([...select.options].some(option => option.value === selected)) select.value = selected;
+}
+function showReimburseStatus(message, error = false) {
+  $('reimburse-feedback').textContent = message;
+  $('reimburse-feedback').classList.toggle('form-error', error);
+}
+async function loadReimburseAccounts() {
+  const user = state.user;
+  if (user?.role !== 'admin') return;
+  const { table } = reimburseUi();
+  try {
+    const accounts = await api('accounts');
+    if (state.user !== user) return;
+    table.set(accounts);
+    addPasswordTargets(accounts.filter(a => a.role === 'reimburse').map(a => a.username));
+  } catch (error) {
+    if (state.user === user) showReimburseStatus(`Daftar akun gagal dimuat: ${error.message}`, true);
+  }
+}
+function resetReimburseAccounts() {
+  $('reimburse-delete-dialog').close();
+  $('reimburse-delete-form').reset(); $('reimburse-form').reset(); showReimburseStatus('');
+  accountsUi?.table.reset(); accountsUi?.editor.close(false);
+}
+async function changeReimburseAccess(box) {
+  const user = state.user, name = box.dataset.accountAccess, allowed = box.checked;
+  box.disabled = true;
+  try {
+    await api(`accounts/${name}/reimburse`, { method: 'PUT', body: JSON.stringify({ allowed }) });
+    if (state.user === user) showReimburseStatus(`Akses Reimburse ${name} ${allowed ? 'diberikan' : 'dicabut'}.`);
+  } catch (error) {
+    if (state.user === user) { showReimburseStatus(error.message, true); toast(error.message, true); }
+  }
+  if (state.user !== user) return;
+  // Reload from the server either way, so the switches never show an unsaved state.
+  await loadReimburseAccounts();
+  document.querySelector(`[data-account-access="${name}"]`)?.focus({ preventScroll: true });
+}
+$('reimburse-accounts').addEventListener('change', event => {
+  const box = event.target.closest('[data-account-access]');
+  if (box) changeReimburseAccess(box);
+});
+$('reimburse-accounts').addEventListener('click', event => {
+  const button = event.target.closest('[data-account-delete]');
+  if (!button) return;
+  const name = button.dataset.accountDelete;
+  $('reimburse-delete-form').reset(); $('reimburse-delete-feedback').textContent = '';
+  $('reimburse-delete-context').textContent = `Akun "${name}" akan dihapus permanen dan langsung keluar dari semua perangkat.`;
+  $('reimburse-delete-dialog').dataset.username = name;
+  $('reimburse-delete-dialog').showModal();
+});
+$('reimburse-delete-close').addEventListener('click', () => $('reimburse-delete-dialog').close());
+$('reimburse-delete-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const user = state.user, name = $('reimburse-delete-dialog').dataset.username, button = $('reimburse-delete-submit');
+  button.disabled = true; $('reimburse-delete-feedback').textContent = '';
+  try {
+    await api(`accounts/${name}`, { method: 'DELETE', body: JSON.stringify({ current_password: $('reimburse-delete-password').value }) });
+    if (state.user !== user) return;
+    $('reimburse-delete-dialog').close(); $('reimburse-delete-form').reset();
+    showReimburseStatus(`Akun ${name} dihapus.`); toast('Akun Reimburse dihapus.');
+    await loadReimburseAccounts(); reimburseUi().table.focus();
+  } catch (error) {
+    if (state.user === user) $('reimburse-delete-feedback').textContent = error.message;
+  } finally { button.disabled = false; }
+});
+$('reimburse-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const user = state.user, button = $('reimburse-save'), { editor } = reimburseUi();
+  const username = $('reimburse-username').value.trim();
+  button.disabled = true; editor.busy(true);
+  try {
+    await api('accounts', { method: 'POST', body: JSON.stringify({ username, password: $('reimburse-password').value, current_password: $('reimburse-admin-password').value }) });
+    if (state.user !== user) return;
+    $('reimburse-form').reset(); editor.close();
+    showReimburseStatus(`Akun ${username} dibuat dan diberi akses Reimburse.`); toast('Akun Reimburse dibuat.');
+    await loadReimburseAccounts();
+  } catch (error) {
+    if (state.user === user) { showReimburseStatus(error.message, true); toast(error.message, true); }
+  } finally { button.disabled = false; editor.busy(false); }
+});
 $('login-form').addEventListener('submit', async (e) => {
   e.preventDefault(); const button = e.target.querySelector('button'); button.disabled = true; $('login-error').textContent = '';
-  try { const user = await api('login', { method: 'POST', body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value }) }); $('password').value = ''; await showApp(user); }
+  try {
+    await api('login', { method: 'POST', body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value }) });
+    $('password').value = ''; await showApp(await api('me'));
+  }
   catch (error) { $('login-error').textContent = error.message; }
   finally { button.disabled = false; }
 });

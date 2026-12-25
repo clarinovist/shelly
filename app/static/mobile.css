@@ -179,6 +179,15 @@
   #last-update { flex-basis: 100%; }
 }
 
+/* Seven phone items (with the Reimburse link): two rows on narrow phones, one row from 480px. */
+@media (max-width: 479px) {
+  :root.nav-seven { --mobile-nav-height: 128px; } /* two 56px rows, 2px gap, 14px padding */
+  .nav-seven .sidebar nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 480px) and (max-width: 767px) {
+  .nav-seven .sidebar nav { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+
 @media (max-width: 359px) {
   .sidebar nav { grid-template-columns: 1fr .8fr .9fr 1.15fr 1.15fr; }
   main { padding-left: 12px; padding-right: 12px; }

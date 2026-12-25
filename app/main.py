@@ -175,7 +175,7 @@ def close_session(user, cookie):
 
 @app.post('/shelly/api/login')
 def login(body: Login, request: Request):
-    return open_session(body, request, security.DASHBOARD_ROLES, security.COOKIE)
+    return open_session(body, request, security.LOGIN_ROLES, security.COOKIE)
 
 
 @app.post('/shelly/api/kiosk/login')
@@ -208,39 +208,129 @@ def gudang_logout(user=Depends(security.gudang_session)):
     return close_session(user, security.GUDANG_COOKIE)
 
 
-@app.get('/shelly/api/me')
-def me(user=Depends(security.session)):
+def identity(user):
     return {k: user[k] for k in ('username', 'role', 'csrf')}
 
 
+@app.get('/shelly/api/me')
+def me(user=Depends(security.account_session)):
+    return identity(user) | {'reimburse': security.can_reimburse(user)}
+
+
+@app.get('/shelly/api/reimburse/me')
+def reimburse_me(user=Depends(security.account_session)):
+    # Contract with the Reimburse app (it forwards the session cookie over loopback).
+    if not security.can_reimburse(user):
+        raise HTTPException(403, 'Akun ini belum diberi akses Reimburse.')
+    return identity(user)
+
+
 @app.post('/shelly/api/logout')
-def logout(user=Depends(security.session)):
+def logout(user=Depends(security.account_session)):
     return close_session(user, security.COOKIE)
 
 
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=14, max_length=256)
-    target: str | None = Field(default=None, pattern=r'^(admin|viewer|operator-produksi|inventory-control|admin-gudang)$')
+    target: str | None = Field(default=None, pattern=security.USERNAME_PATTERN)
+
+
+def confirm_current_password(c, request, user, password):
+    row = c.execute('SELECT password FROM users WHERE username=?', (user['username'],)).fetchone()
+    if not security.verify_password(password, row['password']):
+        security.throttle(request, record=True)
+        raise HTTPException(400, 'Kata sandi saat ini salah.')
 
 
 @app.post('/shelly/api/password')
-def change_password(body: PasswordChange, request: Request, user=Depends(security.session)):
+def change_password(body: PasswordChange, request: Request, user=Depends(security.account_session)):
     security.throttle(request)
     target = body.target or user['username']
     if target != user['username'] and user['role'] != 'admin':
         raise HTTPException(403, 'Tidak diizinkan.')
     with db.connect() as c:
-        row = c.execute('SELECT password FROM users WHERE username=?', (user['username'],)).fetchone()
-        target_row = c.execute('SELECT 1 FROM users WHERE username=?', (target,)).fetchone()
-        if not security.verify_password(body.current_password, row['password']):
-            security.throttle(request, record=True)
-            raise HTTPException(400, 'Kata sandi saat ini salah.')
-        if not target_row:
+        confirm_current_password(c, request, user, body.current_password)
+        if not c.execute('SELECT 1 FROM users WHERE username=?', (target,)).fetchone():
             raise HTTPException(404, 'Akun tujuan belum tersedia.')
         c.execute('UPDATE users SET password=? WHERE username=?', (security.hash_password(body.new_password), target))
         c.execute('DELETE FROM sessions WHERE username=?', (target,))
     return {'ok': True, 'logout': target == user['username']}
+
+
+class AccountCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    username: str = Field(pattern=security.USERNAME_PATTERN)
+    password: str = Field(min_length=14, max_length=256)
+    current_password: str = Field(min_length=1, max_length=256)
+
+
+class AccountDelete(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    current_password: str = Field(min_length=1, max_length=256)
+
+
+class ReimburseAccess(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    allowed: bool = Field(strict=True)
+
+
+def account_role(c, username):
+    row = c.execute('SELECT role FROM users WHERE username=?', (username,)).fetchone()
+    if not row:
+        raise HTTPException(404, 'Akun tidak ditemukan.')
+    return row['role']
+
+
+@app.get('/shelly/api/accounts')
+def list_accounts(user=Depends(security.admin)):
+    with db.connect() as c:
+        granted = security.reimburse_access(c)
+        rows = c.execute('SELECT username,role FROM users ORDER BY username').fetchall()
+    return [{'username': r['username'], 'role': r['role'], 'reimburse': security.reimburse_allowed(r, granted)}
+            for r in rows]
+
+
+@app.post('/shelly/api/accounts')
+def create_account(body: AccountCreate, request: Request, user=Depends(security.admin)):
+    security.throttle(request)
+    with db.connect() as c:
+        confirm_current_password(c, request, user, body.current_password)
+        if body.username in security.BUILTIN_USERNAMES:
+            raise HTTPException(409, 'Nama pengguna ini dipakai akun bawaan.')
+        hashed = security.hash_password(body.password)  # slow: before taking the write lock
+        c.execute('BEGIN IMMEDIATE')
+        if c.execute('SELECT 1 FROM users WHERE username=?', (body.username,)).fetchone():
+            raise HTTPException(409, 'Nama pengguna sudah dipakai.')
+        c.execute('INSERT INTO users VALUES (?,?,?)', (body.username, hashed, security.REIMBURSE_ROLE))
+        security.set_reimburse_access(c, body.username, True)
+    return {'username': body.username, 'role': security.REIMBURSE_ROLE, 'reimburse': True}
+
+
+@app.put('/shelly/api/accounts/{username}/reimburse')
+def set_account_reimburse(body: ReimburseAccess, username: str = PathParam(pattern=security.USERNAME_PATTERN),
+                          user=Depends(security.admin)):
+    with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if account_role(c, username) not in security.REIMBURSE_GRANTABLE_ROLES:
+            raise HTTPException(400, 'Akses Reimburse akun ini tidak bisa diubah.')
+        security.set_reimburse_access(c, username, body.allowed)
+    return {'ok': True}
+
+
+@app.delete('/shelly/api/accounts/{username}')
+def delete_account(body: AccountDelete, request: Request,
+                   username: str = PathParam(pattern=security.USERNAME_PATTERN), user=Depends(security.admin)):
+    security.throttle(request)
+    with db.connect() as c:
+        confirm_current_password(c, request, user, body.current_password)
+        c.execute('BEGIN IMMEDIATE')
+        if account_role(c, username) != security.REIMBURSE_ROLE:
+            raise HTTPException(400, 'Hanya akun Reimburse yang bisa dihapus.')
+        c.execute('DELETE FROM sessions WHERE username=?', (username,))  # sessions reference users
+        security.set_reimburse_access(c, username, False)
+        c.execute('DELETE FROM users WHERE username=?', (username,))
+    return {'ok': True}
 
 
 def selected_device(c, device):

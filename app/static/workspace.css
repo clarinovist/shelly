@@ -144,3 +144,6 @@
   #page-settings .form-panel { padding: 16px; }
   .section-button { font-size: 11px; }
 }
+
+/* Short desktop windows: the sidebar scrolls so the last items and Keluar stay reachable. */
+@media (min-width: 768px) { .sidebar { overflow-y: auto; } }

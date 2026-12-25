@@ -1,5 +1,6 @@
 import puppeteer from 'puppeteer-core';
 import assert from 'node:assert/strict';
+import {reimburseChecks} from './reimburse-browser-checks.mjs';
 const base = process.env.TEST_URL;
 assert.equal(base, 'http://localhost:8097', 'Disposable local server only');
 const browser = await puppeteer.connect({browserURL: 'http://127.0.0.1:9223'});
@@ -292,6 +293,7 @@ try {
   await openDetailSurvivesPoll();
   await failedBotMessagesWarned();
   await inventoryRoleSeesReport();
+  await reimburseChecks({browser, base, page, errors, click, navigate, section, login});
   assert.deepEqual(errors,[]); assert.deepEqual(external,[]);
   assert.ok(!mutations.some(path=>path.endsWith('/test')));
   console.log(JSON.stringify({passed:true,viewports:[320,375,768,1024,1440],errors,external,mutations}));
