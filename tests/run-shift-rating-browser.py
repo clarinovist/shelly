@@ -40,7 +40,8 @@ def seed_shifts(c, date, start):
 with tempfile.TemporaryDirectory(prefix='shelly-rating-browser-') as directory:
     env = dict(os.environ, DATA_DIR=directory, DISABLE_COLLECTOR='true', DISABLE_TELEGRAM_RECEIVER='true',
                ENCRYPTION_KEY=Fernet.generate_key().decode(), COOKIE_SECURE='false', PUBLIC_ORIGIN=URL,
-               ADMIN_PASSWORD='isolated-admin-password', VIEWER_PASSWORD='isolated-viewer-password', TEST_URL=URL)
+               ADMIN_PASSWORD='isolated-admin-password', VIEWER_PASSWORD='isolated-viewer-password', TEST_URL=URL,
+               INVENTORY_CONTROL_PASSWORD='isolated-inventory-control-password')
     os.environ.update(env)
     from app import collector, db, production_shifts
     from app.energy import TZ, normalize

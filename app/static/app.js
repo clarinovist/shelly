@@ -32,6 +32,7 @@ function showLogin() {
   $('app-screen').hidden = true; $('login-screen').hidden = false;
   $('login-form').reset(); $('settings-form').reset(); $('password-form').reset(); clearSettingsDirtyState();
   window.productionPage?.reset();
+  window.productionRules?.reset();
   window.productionWorkflow?.reset();
   window.ownersPage?.reset();
   window.alertsPage?.reset();
@@ -307,8 +308,8 @@ function renderDailyAverage(summary, prefix, billing) {
 
   function efficiencyNote(targets) {
     return targets
-      ? `Penilaian kWh/kg: Efisien ≤ ${num(targets.target, 3)} · Perlu perhatian ≤ ${num(targets.limit, 3)} · Boros > ${num(targets.limit, 3)}. Diatur admin di Pengaturan → Energi & biaya.`
-      : 'Penilaian efisiensi belum diatur. Admin dapat mengisi target dan batas kWh/kg di Pengaturan → Energi & biaya.';
+      ? `Penilaian kWh/kg: Efisien ≤ ${num(targets.target, 3)} · Perlu perhatian ≤ ${num(targets.limit, 3)} · Boros > ${num(targets.limit, 3)}. Diatur admin di Produksi → Pengaturan produksi → Target & nilai shift.`
+      : 'Penilaian efisiensi belum diatur. Admin dapat mengisi target dan batas kWh/kg di Produksi → Pengaturan produksi → Target & nilai shift.';
   }
 
   window.historyProduction = { dayCells, monthCells, efficiencyNote, columns: 3 };
@@ -424,7 +425,7 @@ $('tariff_mode').addEventListener('change', updateTariffFields);
 async function loadSettings() {
   const config = await api('settings');
   for (const [key, value] of Object.entries(config)) {
-    const input = $(key); if (!input) continue;
+    const input = $(key); if (!input || input.form !== $('settings-form')) continue;
     if (input.type === 'checkbox') input.checked = !!value; else input.value = value ?? '';
   }
   $('telegram_token').value = ''; $('clear_telegram').checked = false;
@@ -482,7 +483,7 @@ function renderSettingsDirtyState() {
   const isDirty = changed.size > 0;
   renderSettingsBar(isDirty);
   renderSettingsTabs(changed);
-  syncLeaveWarning(isDirty);
+  syncLeaveWarning();
   syncDirtyNote(isDirty);
 }
 const SETTINGS_BAR_TITLE = 'Pengaturan sistem';
@@ -503,9 +504,9 @@ function warnBeforeUnload(event) {
   event.preventDefault();
   event.returnValue = '';
 }
-// The listener exists only while there are unsaved edits, so a clean page reloads without a prompt.
-function syncLeaveWarning(isDirty) {
-  if (isDirty) window.addEventListener('beforeunload', warnBeforeUnload);
+// The listener exists only while either form has unsaved edits, so a clean page reloads without a prompt.
+function syncLeaveWarning() {
+  if (isSettingsDirty() || window.productionRules?.isDirty()) window.addEventListener('beforeunload', warnBeforeUnload);
   else window.removeEventListener('beforeunload', warnBeforeUnload);
 }
 function syncDirtyNote(isDirty) {
@@ -513,11 +514,17 @@ function syncDirtyNote(isDirty) {
   if (isDirty) feedback.textContent = SETTINGS_DIRTY_NOTE;
   else if (feedback.textContent === SETTINGS_DIRTY_NOTE) feedback.textContent = '';
 }
-// Leaving Pengaturan with unsaved edits asks first; accepting drops them back to the saved values.
+// Leaving a page with unsaved edits asks first; accepting drops them back to the saved values.
+function unsavedRestore(page) {
+  if (page === 'settings' && isSettingsDirty()) return restoreSettingsBaseline;
+  if (page === 'production' && window.productionRules?.isDirty()) return window.productionRules.restore;
+  return null;
+}
 function canLeaveSettings(nextPage) {
-  if (nextPage === state.page || state.page !== 'settings' || !isSettingsDirty()) return true;
+  const restore = nextPage === state.page ? null : unsavedRestore(state.page);
+  if (!restore) return true;
   if (!window.confirm(SETTINGS_LEAVE_NOTE)) return false;
-  restoreSettingsBaseline();
+  restore();
   return true;
 }
 async function discardUnsavedSettings() {

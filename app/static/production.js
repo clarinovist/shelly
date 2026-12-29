@@ -53,7 +53,7 @@
   // ready juga false bila meter pabrik belum dipilih, bukan hanya saat target kosong.
   function setupNote({criteria:{target, limit}}) {
     return target == null || limit == null
-      ? 'Nilai belum bisa dihitung: admin perlu mengisi target dan batas kWh/kg di Pengaturan → Energi & biaya.'
+      ? 'Nilai belum bisa dihitung: admin perlu mengisi target dan batas kWh/kg di Produksi → Pengaturan produksi → Target & nilai shift.'
       : 'Nilai belum bisa dihitung: meter pabrik belum dipilih atau belum tersedia. Admin dapat memilihnya di Pengaturan produksi → Telegram & akses pelapor.';
   }
 

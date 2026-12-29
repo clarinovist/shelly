@@ -167,3 +167,98 @@
     pages.update(paging);
   }};
 })();
+// productionRules:start — target & nilai shift di Produksi → Pengaturan produksi.
+// Di berkas ini karena rilis cepat menolak berkas runtime baru, dan production.js sudah mendekati 800 baris.
+(() => {
+  const form = $('production-rules-form');
+  const panel = $('production-rules-panel');
+  const fields = () => [...form.querySelectorAll('input[name]')];
+  const isAdmin = () => state.user?.role === 'admin';
+  // baseline null = belum termuat: isian terkunci, sehingga kolom kosong tidak pernah menghapus nilai tersimpan.
+  let baseline = null, pending = false, ticket = 0;
+  const isDirty = () => !!baseline && fields().some(input => settingsFieldValue(input) !== baseline[input.name]);
+  const isCurrent = (current, user) => current === ticket && state.user === user;
+  const say = message => { $('production-rules-feedback').textContent = message; };
+  function render() {
+    const locked = !baseline || pending;
+    $('production-rules-fields').disabled = locked;
+    $('production-rules-save').disabled = locked;
+    $('production-rules-reset').hidden = !isDirty();
+    $('production-rules-reset').disabled = pending;
+    syncLeaveWarning();
+  }
+  function fill(config) {
+    for (const input of fields()) input.value = config[input.name] ?? '';
+    baseline = Object.fromEntries(fields().map(input => [input.name, settingsFieldValue(input)]));
+  }
+  async function load() {
+    const current = ++ticket, user = state.user;
+    baseline = null; pending = true; render(); say('Memuat target & nilai…');
+    try {
+      const config = await api('settings');
+      if (!isCurrent(current, user)) return;
+      fill(config); say('');
+    } catch (error) {
+      if (isCurrent(current, user)) say(`Gagal memuat: ${error.message} Tutup lalu buka lagi panel ini untuk mencoba ulang.`);
+    } finally {
+      if (current === ticket) { pending = false; render(); }
+    }
+  }
+  const payload = () => Object.fromEntries(fields().map(input => [input.name,
+    input.value === '' ? null : input.type === 'number' ? Number(input.value) : input.value]));
+  // PUT mewajibkan site_name, jadi ambil yang terbaru tepat sebelum menyimpan.
+  async function put(values, isStale) {
+    const latest = await api('settings');
+    if (isStale()) return null;
+    return api('settings', {method:'PUT', body:JSON.stringify({site_name:latest.site_name, ...values})});
+  }
+  async function save(event) {
+    event.preventDefault();
+    if (pending || !baseline || !isAdmin()) return;
+    const invalid = form.querySelector('input:invalid');
+    if (invalid) { invalid.focus(); invalid.reportValidity(); return; }
+    const values = payload(), current = ++ticket, user = state.user;
+    const isStale = () => !isCurrent(current, user);
+    pending = true; render(); say('Menyimpan…');
+    try {
+      const saved = await put(values, isStale);
+      if (isStale()) return;
+      fill(saved); say('Target & nilai shift tersimpan.'); toast('Target & nilai shift tersimpan.');
+      refresh();
+    } catch (error) {
+      if (!isStale()) { say(error.message); toast(error.message, true); }
+    } finally {
+      if (current === ticket) { pending = false; render(); }
+    }
+  }
+  function restore() {
+    for (const input of fields()) input.value = baseline[input.name];
+    say(''); render();
+  }
+  function noteDirty() {
+    render();
+    if (isDirty()) say(SETTINGS_DIRTY_NOTE);
+    else if ($('production-rules-feedback').textContent === SETTINGS_DIRTY_NOTE) say('');
+  }
+  function openFromSettings() {
+    // Tidak ditunggu: cek perubahan, gulir, dan tombol admin goPage selesai sebelum permintaan pertamanya.
+    goPage('production');
+    if (state.page !== 'production') return; // Admin memilih tetap di Pengaturan.
+    selectSection('production', 'manage');
+    panel.open = true;
+    panel.querySelector('summary').focus({preventScroll:true});
+    panel.scrollIntoView({block:'start'});
+  }
+  function reset() {
+    ++ticket; pending = false; baseline = null;
+    form.reset(); panel.open = false; say(''); render();
+  }
+  form.addEventListener('input', noteDirty);
+  form.addEventListener('submit', save);
+  $('production-rules-reset').addEventListener('click', () => { restore(); say('Perubahan dibatalkan.'); });
+  $('production-rules-link').addEventListener('click', openFromSettings);
+  // Muat saat dibuka, kecuali ada isian yang belum disimpan.
+  panel.addEventListener('toggle', () => { if (panel.open && isAdmin() && !pending && !isDirty()) load(); });
+  window.productionRules = {isDirty, restore, reset};
+})();
+// productionRules:end

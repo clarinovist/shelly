@@ -108,3 +108,30 @@ def test_telegram_warning_is_hidden_until_the_dashboard_says_it_is_off():
     warning = document().by_id('telegram-status')
     assert 'hidden' in warning.attrs
     assert 'Notifikasi Telegram belum aktif' in warning.text
+
+
+PRODUCTION_RULE_FIELDS = (
+    'efficiency_target_kwh_per_kg', 'efficiency_limit_kwh_per_kg', 'rating_min_kg', 'rating_max_stop_minutes',
+    'stop_power_kw', 'stop_min_minutes', 'break_day_start', 'break_day_end', 'break_night_start', 'break_night_end')
+
+
+def test_production_targets_live_with_production_setup_not_system_settings():
+    doc = document()
+    panel = doc.by_id('production-rules-panel')
+    assert panel.tag == 'details' and 'open' not in panel.attrs
+    assert 'data-production-admin' in panel.attrs and 'hidden' in panel.attrs
+    assert ancestor_section(panel) == ('production', 'manage')
+    form = list(doc.by_id('production-rules-form').walk())
+    assert doc.by_id('production-rules-form') in list(panel.walk())
+    names = [n.attrs['name'] for n in form if n.tag == 'input']
+    assert sorted(names) == sorted(PRODUCTION_RULE_FIELDS)
+    assert all(doc.by_id(name).attrs['name'] == name and doc.by_id(name) in form for name in PRODUCTION_RULE_FIELDS)
+    assert doc.by_id('efficiency-help') in form and doc.by_id('rating-help') in form
+    assert 'disabled' in doc.by_id('production-rules-save').attrs
+    assert 'hidden' in doc.by_id('production-rules-reset').attrs
+    assert doc.by_id('production-rules-feedback').attrs['role'] == 'status'
+    system = list(doc.by_id('settings-form').walk())
+    assert not {n.attrs.get('id') for n in system} & set(PRODUCTION_RULE_FIELDS)
+    assert doc.by_id('tariff-help') in list(doc.by_id('settings-energy').walk())
+    link = doc.by_id('production-rules-link')
+    assert link in list(doc.by_id('settings-energy').walk()) and link.attrs['type'] == 'button'

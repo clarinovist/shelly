@@ -7,6 +7,7 @@ const browser = await puppeteer.connect({browserURL:'http://127.0.0.1:9223'});
 const context = await browser.createBrowserContext(), page = await context.newPage();
 const errors = [], external = [], saved = [];
 let mode = 'ready', held = null, settingsOverride = null, monthMode = 'real', heldMonth = null;
+let settingsMode = 'ok', heldSettings = null, settingsReads = 0, settingsWrites = 0, reportReads = 0;
 
 const at = (date, clock) => Date.parse(`${date}T${clock}:00+07:00`) / 1000;
 const shiftDay = (date, offset) => new Date(Date.parse(`${date}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
@@ -79,16 +80,36 @@ function intercept(request) {
     if (mode === 'hold' && asked === day) { held = () => json(request, sample(asked)); return; }
     return json(request, (variants[mode] || sample)(asked));
   }
-  if (settingsOverride && url.pathname.endsWith('/api/settings')) {
-    if (request.method() === 'PUT') { saved.push(JSON.parse(request.postData())); settingsOverride = {...settingsOverride, ...saved.at(-1)}; }
-    return json(request, settingsOverride);
-  }
+  if (url.pathname.endsWith('/api/production/report')) reportReads++;
+  if (url.pathname.endsWith('/api/settings')) return interceptSettings(request);
   return request.continue();
+}
+function interceptSettings(request) {
+  const write = request.method() === 'PUT';
+  if (write) settingsWrites++; else settingsReads++;
+  const answer = () => {
+    if (!settingsOverride) return request.continue();
+    if (write) { saved.push(JSON.parse(request.postData())); settingsOverride = {...settingsOverride, ...saved.at(-1)}; }
+    return json(request, settingsOverride);
+  };
+  if (settingsMode === 'hold' && !write) {
+    heldSettings = fail => fail ? json(request, {detail:'Pengaturan belum dapat dibaca.'}, 500) : answer();
+    return;
+  }
+  if (settingsMode === 'reject' && write) return json(request, {detail:'Penyimpanan ditolak.'}, 400);
+  return answer();
 }
 
 page.on('pageerror', error => errors.push(error.message));
 page.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) errors.push(message.text()); });
-page.on('dialog', async dialog => { errors.push('unexpected dialog ' + dialog.message()); await dialog.dismiss(); });
+// Dialog hanya sah bila test menyiapkan jawabannya lebih dulu.
+let dialogReply = null;
+const dialogs = [];
+page.on('dialog', async dialog => {
+  if (dialogReply === null) errors.push('unexpected dialog ' + dialog.message());
+  dialogs.push(dialog.message());
+  await (dialogReply ? dialog.accept() : dialog.dismiss());
+});
 await page.setRequestInterception(true);
 page.on('request', intercept);
 
@@ -117,7 +138,7 @@ async function showDay(date) {
 }
 // Dibandingkan dengan lebar viewport: pada emulasi ponsel innerWidth ikut melebar bila konten meluap.
 const noOverflow = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= page.viewport().width, 'page overflows horizontally');
-const smallText = () => page.$$eval('#shift-rating *:not(canvas), #shift-rating-history-section *', all => all.filter(e => e.checkVisibility()
+const smallText = (selector = '#shift-rating *:not(canvas), #shift-rating-history-section *') => page.$$eval(selector, all => all.filter(e => e.checkVisibility()
   && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 12)
   .map(e => e.tagName + ':' + e.textContent.trim()));
 const colors = selector => page.$eval(selector, e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]);
@@ -244,6 +265,212 @@ async function checkQuietRefresh() {
   assert.deepEqual(after, {...before, left});
 }
 
+const RULE_NAMES = ['efficiency_target_kwh_per_kg', 'efficiency_limit_kwh_per_kg', 'rating_min_kg', 'rating_max_stop_minutes',
+  'stop_power_kw', 'stop_min_minutes', 'break_day_start', 'break_day_end', 'break_night_start', 'break_night_end'];
+const LEAVE_NOTE = 'Ada perubahan pengaturan yang belum disimpan. Tinggalkan halaman?';
+const inputValue = id => page.$eval('#' + id, e => e.value);
+const ruleValues = () => page.$$eval('#production-rules-form input[name]', all => Object.fromEntries(all.map(e => [e.name, e.value])));
+const setField = (id, value) => page.$eval('#' + id, (e, next) => { e.value = next; e.dispatchEvent(new Event('input', {bubbles:true})); }, value);
+const leaveWarned = () => page.evaluate(() => {
+  const event = new Event('beforeunload', {cancelable:true});
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+});
+const rulesState = () => page.evaluate(() => ({locked:document.getElementById('production-rules-fields').disabled,
+  save:document.getElementById('production-rules-save').disabled, reset:document.getElementById('production-rules-reset').hidden}));
+const LOCKED = {locked:true, save:true, reset:true}, CLEAN = {locked:false, save:false, reset:true};
+const rulesLoaded = () => page.waitForFunction(() => !document.getElementById('production-rules-save').disabled);
+const rulesSaid = part => page.waitForFunction(p => document.getElementById('production-rules-feedback').textContent.includes(p), {}, part);
+const toggleRules = () => click('#production-rules-panel > summary');
+const hidden = id => page.$eval('#' + id, e => e.hidden);
+const settingsReady = () => page.waitForFunction(() => !document.getElementById('save-settings').disabled);
+async function openSettings() { await click('[data-page="settings"]'); await settingsReady(); }
+async function saveSettings() {
+  await click('#save-settings');
+  await page.waitForFunction(() => document.getElementById('settings-feedback').textContent.includes('berhasil'));
+}
+async function openManage() {
+  await click('[data-page="production"]'); await ready();
+  await click('.section-button[data-section-target="production:manage"]');
+}
+async function logout() { await click('#logout'); await page.waitForSelector('#login-screen:not([hidden])'); }
+async function assertRulesCleared() {
+  assert.deepEqual(Object.values(await ruleValues()), RULE_NAMES.map(() => ''));
+  assert.deepEqual(await rulesState(), LOCKED);
+  assert.equal(await page.$eval('#production-rules-panel', e => e.open), false);
+  assert.equal(await text('#production-rules-feedback'), '');
+  assert.equal(await leaveWarned(), false);
+}
+
+// Tautan lompat (fixed, di atas layar) ikut terpotret saat elemen lebih tinggi dari layar; sembunyikan sementara.
+async function shootRules(width) {
+  await page.$eval('.skip-link', e => { e.style.visibility = 'hidden'; });
+  await (await page.$('#production-rules-panel')).screenshot({path:`private/tahap2-rules-${width}.png`});
+  await page.$eval('.skip-link', e => { e.style.visibility = ''; });
+}
+
+// Tautan di Energi & biaya membuka panel; simpan terkunci sampai nilai termuat, dan gagal muat bisa diulang.
+async function checkRulesLoading() {
+  await openSettings();
+  // Tautan tidak melewati pertanyaan perubahan belum disimpan milik Pengaturan.
+  await setField('monthly_budget', '123');
+  dialogReply = false; await click('#production-rules-link');
+  assert.deepEqual(dialogs.splice(0), [LEAVE_NOTE]);
+  assert.equal(await hidden('page-settings'), false);
+  assert.equal(await inputValue('monthly_budget'), '123');
+  assert.equal(await page.$eval('#production-rules-panel', e => e.open), false);
+  dialogReply = null;
+  await page.evaluate(() => restoreSettingsBaseline());
+  settingsMode = 'hold';
+  await click('#production-rules-link'); await ready(); await settle();
+  assert.equal(await hidden('page-production'), false);
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('#production-rules-panel > summary')), true);
+  const top = await page.$eval('#production-rules-panel', e => e.getBoundingClientRect().top);
+  assert.ok(top >= -1 && top < page.viewport().height / 2, 'panel scrolled into view: ' + top);
+  assert.equal(await page.$eval('#production-rules-panel', e => e.open && e.checkVisibility()), true);
+  assert.deepEqual(await rulesState(), LOCKED);
+  await heldSettings(true); await rulesSaid('Gagal memuat');
+  assert.deepEqual(await rulesState(), LOCKED);
+  settingsMode = 'ok';
+  await toggleRules(); await toggleRules(); await rulesLoaded();
+  assert.deepEqual(await rulesState(), CLEAN);
+  assert.equal(await inputValue('break_night_start'), '00:00');
+  assert.equal(await inputValue('rating_min_kg'), '800');
+  assert.equal(await text('#production-rules-feedback'), '');
+  await noOverflow();
+  assert.deepEqual(await smallText('#production-rules-panel *'), []);
+  await shootRules(390);
+}
+
+async function checkRulesDraft() {
+  await setField('rating_min_kg', '900');
+  assert.equal(await text('#production-rules-feedback'), 'Ada perubahan yang belum disimpan.');
+  assert.deepEqual(await rulesState(), {...CLEAN, reset:false});
+  assert.equal(await leaveWarned(), true);
+  const reads = settingsReads;
+  await page.$eval('#refresh', e => e.click()); await ready(); await settle();
+  await toggleRules(); await toggleRules();
+  assert.equal(settingsReads, reads, 'draft must not be reloaded');
+  assert.equal(await inputValue('rating_min_kg'), '900');
+  dialogReply = false; await click('[data-page="settings"]');
+  assert.deepEqual(dialogs.splice(0), [LEAVE_NOTE]);
+  assert.equal(await hidden('page-production'), false);
+  assert.equal(await inputValue('rating_min_kg'), '900');
+  dialogReply = true; await click('[data-page="settings"]');
+  assert.deepEqual(dialogs.splice(0), [LEAVE_NOTE]);
+  assert.equal(await hidden('page-settings'), false);
+  assert.equal(await leaveWarned(), false);
+  dialogReply = null;
+  await click('[data-page="production"]'); await ready();
+  assert.equal(await inputValue('rating_min_kg'), '800');
+  await rulesLoaded();
+}
+
+// Satu peringatan untuk dua form: membersihkan yang satu tidak boleh melepas milik yang lain.
+async function checkBothDrafts() {
+  await setField('stop_power_kw', '30');
+  await page.evaluate(() => captureSettingsBaseline());
+  assert.equal(await leaveWarned(), true);
+  await setField('power_limit_kw', '77');
+  await click('#production-rules-reset');
+  assert.equal(await inputValue('stop_power_kw'), '25');
+  assert.equal(await inputValue('power_limit_kw'), '77');
+  assert.equal(await text('#production-rules-feedback'), 'Perubahan dibatalkan.');
+  assert.equal(await leaveWarned(), true);
+  await page.evaluate(() => restoreSettingsBaseline());
+  assert.equal(await leaveWarned(), false);
+}
+
+async function checkRulesSave(siteName) {
+  const writes = settingsWrites;
+  await setField('rating_min_kg', '0'); await click('#production-rules-save');
+  assert.equal(settingsWrites, writes, 'out of range value must not be sent');
+  await setField('rating_min_kg', '900');
+  settingsMode = 'reject';
+  await click('#production-rules-save'); await rulesSaid('Penyimpanan ditolak.');
+  assert.equal(await inputValue('rating_min_kg'), '900');
+  assert.deepEqual(await rulesState(), {...CLEAN, reset:false});
+  settingsMode = 'ok';
+  await setField('rating_max_stop_minutes', '');
+  await setField('break_day_start', '11:45');
+  const reports = reportReads;
+  await click('#production-rules-save'); await rulesSaid('tersimpan'); await ready();
+  assert.deepEqual(saved.at(-1), {site_name:siteName, efficiency_target_kwh_per_kg:.5, efficiency_limit_kwh_per_kg:.6,
+    rating_min_kg:900, rating_max_stop_minutes:null, stop_power_kw:25, stop_min_minutes:10,
+    break_day_start:'11:45', break_day_end:'13:00', break_night_start:'00:00', break_night_end:'01:00'});
+  assert.ok(reportReads > reports, 'report refreshed after saving');
+  assert.deepEqual(await rulesState(), CLEAN);
+  assert.equal(await leaveWarned(), false);
+}
+
+// Menyimpan pengaturan listrik tidak mengirim dan tidak menimpa isian produksi.
+async function checkEnergySaveLeavesRules() {
+  await openSettings();
+  const kept = await inputValue('rating_min_kg');
+  await page.$eval('#rating_min_kg', e => { e.value = '123'; });
+  await setField('monthly_budget', '5000000');
+  await saveSettings();
+  assert.equal(saved.at(-1).monthly_budget, 5000000);
+  assert.deepEqual(Object.keys(saved.at(-1)).filter(key => RULE_NAMES.includes(key)), []);
+  assert.equal(await inputValue('rating_min_kg'), '123');
+  await setField('rating_min_kg', kept);
+  assert.equal(await leaveWarned(), false);
+}
+
+async function checkRulesReal() {
+  await openSettings();
+  await click('#production-rules-link'); await ready(); await rulesLoaded();
+  assert.equal(await inputValue('stop_power_kw'), '25');
+  assert.equal(await inputValue('break_day_start'), '12:00');
+  await setField('efficiency_target_kwh_per_kg', '0.5');
+  await setField('efficiency_limit_kwh_per_kg', '0.6');
+  await setField('rating_min_kg', '500');
+  await setField('stop_min_minutes', '');
+  await click('#production-rules-save'); await rulesSaid('tersimpan'); await ready();
+  assert.deepEqual([await inputValue('rating_min_kg'), await inputValue('stop_min_minutes')], ['500', '10']);
+  await setField('efficiency_limit_kwh_per_kg', '');
+  await click('#production-rules-save'); await rulesSaid('Isi target dan batas efisiensi sekaligus');
+  assert.deepEqual([await inputValue('efficiency_target_kwh_per_kg'), await inputValue('efficiency_limit_kwh_per_kg')], ['0.5', '']);
+  await click('#production-rules-reset');
+  assert.equal(await inputValue('efficiency_limit_kwh_per_kg'), '0.6');
+  await noOverflow();
+  assert.deepEqual(await smallText('#production-rules-panel *'), []);
+  await shootRules(1440);
+  await openSettings();
+  await saveSettings();
+  const stored = await page.evaluate(async () => (await fetch('/shelly/api/settings')).json());
+  assert.deepEqual([stored.efficiency_target_kwh_per_kg, stored.efficiency_limit_kwh_per_kg, stored.rating_min_kg], [.5, .6, 500]);
+}
+
+// Peran tanpa hak admin tidak pernah membaca pengaturan.
+async function checkNoSettingsReads(reads) {
+  assert.equal(await page.$eval('#production-rules-panel', e => e.hidden), true);
+  await page.$eval('#production-rules-panel', e => { e.open = true; }); await settle();
+  assert.equal(settingsReads, reads);
+  assert.deepEqual(await rulesState(), LOCKED);
+  await page.$eval('#production-rules-panel', e => { e.open = false; });
+}
+
+// Logout tanpa dialog (sama seperti Pengaturan); balasan yang terlambat tidak mengisi atau mengirim apa pun.
+async function checkRulesLogout() {
+  await login('admin'); await openManage();
+  settingsMode = 'hold';
+  await toggleRules();
+  await logout();
+  await heldSettings(); settingsMode = 'ok'; await settle();
+  await assertRulesCleared();
+  await login('admin'); await openManage(); await toggleRules(); await rulesLoaded();
+  await setField('rating_min_kg', '950');
+  assert.equal(await leaveWarned(), true);
+  const writes = settingsWrites;
+  settingsMode = 'hold';
+  await click('#production-rules-save');
+  await logout();
+  await heldSettings(); settingsMode = 'ok'; await settle();
+  assert.equal(settingsWrites, writes, 'save pending at logout must not be sent');
+  await assertRulesCleared();
+}
+
 try {
   await page.setViewport({width:1440, height:1000});
   await page.goto(base + '/shelly/', {waitUntil:'networkidle0'});
@@ -278,7 +505,7 @@ try {
   assert.equal(await text('#shift-rating-error'), '');
   mode = 'notReady'; await page.$eval('#refresh', e => e.click()); await ready(); await settle();
   assert.equal(await page.$eval('#shift-rating-setup', e => e.checkVisibility()), true);
-  assert.ok((await text('#shift-rating-setup')).includes('Pengaturan → Energi & biaya'));
+  assert.ok((await text('#shift-rating-setup')).includes('Produksi → Pengaturan produksi → Target & nilai shift'));
   assert.equal(await text('#shift-rating-day-chip'), 'Belum dinilai');
   assert.deepEqual(await texts('.shift-rating-card .rating-chip'), ['Belum dinilai', 'Belum dinilai']);
   mode = 'noMeter'; await page.$eval('#refresh', e => e.click()); await ready(); await settle();
@@ -314,44 +541,27 @@ try {
   }
   await checkFigureLines();
 
-  // Pengaturan: nilai dimuat ke kolom baru dan tersimpan dengan tipe yang benar.
+  // Target & nilai shift: nilai dimuat di Produksi dan tersimpan dengan tipe yang benar.
   const current = await page.evaluate(async () => (await fetch('/shelly/api/settings')).json());
-  settingsOverride = {...current, rating_min_kg:800, rating_max_stop_minutes:60, stop_power_kw:25, stop_min_minutes:10,
+  settingsOverride = {...current, efficiency_target_kwh_per_kg:.5, efficiency_limit_kwh_per_kg:.6,
+    rating_min_kg:800, rating_max_stop_minutes:60, stop_power_kw:25, stop_min_minutes:10,
     break_day_start:'12:00', break_day_end:'13:00', break_night_start:'00:00', break_night_end:'01:00'};
   await page.setViewport({width:390, height:844, isMobile:true, hasTouch:true});
   await page.reload({waitUntil:'networkidle0'}); await ready();
-  await click('[data-page="settings"]');
-  await page.waitForFunction(() => !document.getElementById('save-settings').disabled);
-  assert.equal(await page.$eval('#break_night_start', e => e.value), '00:00');
-  assert.equal(await page.$eval('#rating_min_kg', e => e.value), '800');
-  await noOverflow();
-  await page.$eval('#rating-help', e => e.scrollIntoView({block:'start'}));
-  await page.screenshot({path:'private/shift-rating-settings-390.png'});
-  await page.$eval('#rating_min_kg', e => { e.value = '900'; });
-  await page.$eval('#rating_max_stop_minutes', e => { e.value = ''; });
-  await page.$eval('#break_day_start', e => { e.value = '11:45'; e.dispatchEvent(new Event('input', {bubbles:true})); });
-  await click('#save-settings');
-  await page.waitForFunction(() => document.getElementById('settings-feedback').textContent.includes('berhasil'));
-  const keys = ['rating_min_kg', 'rating_max_stop_minutes', 'stop_power_kw', 'stop_min_minutes', 'break_day_start', 'break_day_end', 'break_night_start', 'break_night_end'];
-  assert.deepEqual(Object.fromEntries(keys.map(key => [key, saved[0][key]])), {rating_min_kg:900, rating_max_stop_minutes:null, stop_power_kw:25,
-    stop_min_minutes:10, break_day_start:'11:45', break_day_end:'13:00', break_night_start:'00:00', break_night_end:'01:00'});
+  await checkRulesLoading();
+  await checkRulesDraft();
+  await checkBothDrafts();
+  await checkRulesSave(current.site_name);
+  await checkEnergySaveLeavesRules();
   settingsOverride = null;
 
   // Backend asli: pengaturan tersimpan (termasuk kolom kosong -> bawaan) lalu nilai dibaca tanpa tiruan.
   mode = 'real';
   await page.setViewport({width:1440, height:1000});
   await page.reload({waitUntil:'networkidle0'}); await ready();
-  await click('[data-page="settings"]');
-  await page.waitForFunction(() => !document.getElementById('save-settings').disabled);
-  assert.equal(await page.$eval('#stop_power_kw', e => e.value), '25');
-  assert.equal(await page.$eval('#break_day_start', e => e.value), '12:00');
-  await page.$eval('#efficiency_target_kwh_per_kg', e => { e.value = '0.5'; });
-  await page.$eval('#efficiency_limit_kwh_per_kg', e => { e.value = '0.6'; });
-  await page.$eval('#rating_min_kg', e => { e.value = '500'; });
-  await page.$eval('#stop_min_minutes', e => { e.value = ''; e.dispatchEvent(new Event('input', {bubbles:true})); });
-  await click('#save-settings');
-  await page.waitForFunction(() => document.getElementById('settings-feedback').textContent.includes('berhasil'));
-  assert.deepEqual(await page.evaluate(() => ['rating_min_kg', 'stop_min_minutes'].map(id => document.getElementById(id).value)), ['500', '10']);
+  await checkRulesReal();
+  await click('[data-page="production"]'); await ready();
+  await click('.section-button[data-section-target="production:report"]');
   await openReport(day);
   assert.equal(await text('#shift-rating-error'), '');
   assert.equal(await page.$eval('#shift-rating-setup', e => e.hidden), true);
@@ -377,8 +587,16 @@ try {
   assert.equal(await page.evaluate(() => !!Chart.getChart(document.getElementById('shift-rating-chart'))), false);
   assert.equal(await page.$eval('#shift-rating-body', e => e.hidden && !document.getElementById('shift-rating-shifts').textContent), true);
   assert.equal(await page.$eval('#operator-recap', e => !e.open && !document.getElementById('operator-recap-body').textContent), true);
+  let reads = settingsReads;
   await login('viewer'); await openReport(day);
   assert.equal(await text('#shift-rating-day-chip'), 'Normal');
+  await checkNoSettingsReads(reads);
+  await logout();
+  reads = settingsReads;
+  await login('inventory-control'); await click('[data-page="production"]'); await ready(); await settle();
+  await checkNoSettingsReads(reads);
+  await logout();
+  await checkRulesLogout();
 
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   console.log(JSON.stringify({passed:true, widths:[390, 1440], errors, external}));

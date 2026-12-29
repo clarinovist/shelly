@@ -238,3 +238,6 @@
 #operator-recap :is(th,td) small { display:block; margin-top:2px; color:var(--muted); font-size:12px; font-weight:400; }
 #operator-recap td { font-variant-numeric:tabular-nums; }
 #operator-recap-status:empty { display:none; }
+/* Fieldset hanya untuk mengunci isian selama memuat atau menyimpan. */
+.production-rules-fields { min-width:0; margin:0; padding:0; border:0; }
+.production-rules-fields > .settings-subheading:first-child { margin-top:0; }
