@@ -2,7 +2,7 @@ name: Deploy
 
 # Push ke main: alat rilis cepat (scripts/release.py --risk auto) jalan otomatis
 # bila variabel repo DEPLOY_ENABLED = true. Perubahan berisiko tinggi ditolak alat
-# itu dan harus lewat "Run workflow" dengan mode strict + confirm_sha.
+# itu (run hijau dengan peringatan "Belum di-deploy") dan harus lewat "Run workflow" dengan mode strict + confirm_sha.
 
 on:
   push:

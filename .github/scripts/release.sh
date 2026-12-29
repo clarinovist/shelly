@@ -35,6 +35,13 @@ summary=$(.venv/bin/python .github/scripts/summarize-release.py "$log" "$DRY_RUN
 if [ "$code" -eq 0 ]; then
   echo "$summary (${seconds} detik)"
   printf '### Rilis %s\n\n%s (%s detik)\n' "$MODE" "$summary" "$seconds" >> "$GITHUB_STEP_SUMMARY"
+elif [ "$code" -eq 1 ] && [ "$MODE" = "fast" ] && [ "${GITHUB_EVENT_NAME:-}" = "push" ] \
+    && grep -q '^release failed: High-risk change detected\.' "$log"; then
+  # Penolakan yang disengaja, bukan kerusakan: tidak ada yang di-deploy. Kegagalan lain tetap merah.
+  note="Belum di-deploy: perubahan berisiko tinggi, perlu rilis strict (Actions → Deploy → Run workflow, confirm_sha $(git rev-parse --short=7 HEAD 2>/dev/null))."
+  echo "::warning title=Belum di-deploy::$note"
+  printf '### ⚠️ Belum di-deploy\n\n%s\n' "$note" >> "$GITHUB_STEP_SUMMARY"
+  code=0
 else
   reason=$(grep -m1 -E '^(strict )?release failed:' "$log" | cut -c1-300)
   echo "::error::${reason:-Rilis gagal (exit $code)}"
