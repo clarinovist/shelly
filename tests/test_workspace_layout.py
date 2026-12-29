@@ -67,3 +67,44 @@ def test_production_worker_disclosure_uses_hapus_not_delete_copy():
     panel = document().by_id('production-workers-panel')
     assert 'Tambah / ubah operator · Hapus tersedia' in panel.text
     assert 'Delete tersedia' not in panel.text
+
+
+def test_production_report_reads_month_total_first_and_reference_data_last():
+    doc = document()
+    nodes = list(doc.by_id('page-production').walk())
+    order = ['production-month-card', 'production-filter', 'shift-rating-day', 'shift-rating-body', 'production-table',
+             'production-audit-panel', 'shift-rating-history-section', 'operator-recap', 'production-calculation-help']
+    positions = [nodes.index(doc.by_id(name)) for name in order]
+    assert positions == sorted(positions)
+    for name in ('production-month-card', 'shift-rating', 'shift-rating-history-section'):
+        assert ancestor_section(doc.by_id(name)) == ('production', 'report')
+
+
+def test_day_summary_stays_visible_without_ratings_and_has_no_duplicate_metrics():
+    doc = document()
+    summary = {n.attrs.get('id') for n in doc.by_id('shift-rating').walk()}
+    hideable = {n.attrs.get('id') for name in ('shift-rating-body', 'shift-rating-history-section')
+                for n in doc.by_id(name).walk()}
+    figures = {'production-kg', 'production-count', 'production-intensity', 'production-unit-cost', 'production-stop'}
+    assert figures <= summary and not figures & hideable
+    assert 'production-table' not in hideable
+    ids = {n.attrs.get('id') for n in doc.root.walk()}
+    assert not {'shift-rating-figures', 'production-productivity'} & ids
+    assert not [n for n in doc.by_id('page-production').walk() if 'metric-card' in n.attrs.get('class', '')]
+
+
+def test_overview_has_one_card_grid_and_leaves_daily_averages_to_history():
+    doc = document()
+    overview = list(doc.by_id('page-overview').walk())
+    cards = [n for n in overview if 'metric-card' in n.attrs.get('class', '').split()]
+    assert len(cards) == 5
+    ids = {n.attrs.get('id') for n in overview}
+    assert {'today-cost-value', 'today-cost-note', 'daily-history-link'} <= ids
+    assert not [i for i in ids if i and i.startswith('daily-average')]
+    assert doc.by_id('history-average-energy') in list(doc.by_id('page-history').walk())
+
+
+def test_telegram_warning_is_hidden_until_the_dashboard_says_it_is_off():
+    warning = document().by_id('telegram-status')
+    assert 'hidden' in warning.attrs
+    assert 'Notifikasi Telegram belum aktif' in warning.text

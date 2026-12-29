@@ -339,17 +339,31 @@ def _month_ratio(c, device, reported, now, config):
             'rp_per_kg': ratio['rp_per_kg'], 'kwh_per_kg': ratio['kwh_per_kg']}
 
 
-def history_month_summary(c, device, month, kg_row, now, config):
-    """Month kg and shift counts, with ratios from the reported shifts only."""
-    expected = _finished_shifts(c, month, now)
-    reported = _reported_shifts(c, month)
+def _month_counts(kg_row, expected, reported):
+    """Month kg, and how many of the finished shifts have a report."""
     reported_starts = {s['start'] for s in reported}
-    ratio = _month_ratio(c, device, reported, now, config)
     return {
         'kg': kg_row['grams'] / 1000 if kg_row else None,
         'expected_shifts': len(expected),
         'reported_shifts': len(expected & reported_starts),
         'missing_shifts': len(expected - reported_starts),
+    }
+
+
+def month_total(c, now):
+    """Running WIB month: reported kg and shift counts; no ratio, so no factory meter needed."""
+    month = datetime.fromtimestamp(now, TZ).strftime('%Y-%m')
+    counts = _month_counts(_month_kg(c).get(month), _finished_shifts(c, month, now), _reported_shifts(c, month))
+    return {'month': month, **counts}
+
+
+def history_month_summary(c, device, month, kg_row, now, config):
+    """Month kg and shift counts, with ratios from the reported shifts only."""
+    expected = _finished_shifts(c, month, now)
+    reported = _reported_shifts(c, month)
+    ratio = _month_ratio(c, device, reported, now, config)
+    return {
+        **_month_counts(kg_row, expected, reported),
         **ratio,
         'rating': efficiency_rating(ratio['kwh_per_kg'], config),
     }

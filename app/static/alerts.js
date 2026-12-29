@@ -47,5 +47,5 @@
     try{await api(`alerts/${button.dataset.ack}/ack`,{method:'POST'});if(user!==state.user)return;toast('Notifikasi ditandai sudah ditinjau.');await refresh();}
     catch(error){if(user===state.user){toast(error.message,true);button.disabled=false;}}
   });
-  window.alertsPage={refresh,reset(){++request;applied=new URLSearchParams({status:'active'});paging={offset:0,total:0,limit:25};pages.update(paging);$('alert-filter').reset();$('alert-filters').open=false;$('alert-list').textContent='';$('alert-list').setAttribute('aria-busy','false');$('alert-feedback').textContent='';summary();}};
+  window.alertsPage={refresh,reset(){++request;$('telegram-status').hidden=true;applied=new URLSearchParams({status:'active'});paging={offset:0,total:0,limit:25};pages.update(paging);$('alert-filter').reset();$('alert-filters').open=false;$('alert-list').textContent='';$('alert-list').setAttribute('aria-busy','false');$('alert-feedback').textContent='';summary();}};
 })();

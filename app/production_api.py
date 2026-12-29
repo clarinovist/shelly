@@ -73,6 +73,13 @@ def report(day: date | None = None, days: int = Query(1, ge=1, le=31), user=Depe
         return production.report(c, day.isoformat(), db.settings(c), hours=days * 24)
 
 
+@router.get('/month-total')
+def month_total(user=Depends(security.session)):
+    with db.connect() as c:
+        c.execute('BEGIN')  # Shift schedules and reports must share a read snapshot.
+        return shifts.month_total(c, time.time())
+
+
 @router.get('/ratings')
 def ratings(day: date | None = None, user=Depends(security.session)):
     day = report_day(day)

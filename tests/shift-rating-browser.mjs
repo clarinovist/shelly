@@ -6,7 +6,7 @@ assert.match(base, /^http:\/\/localhost:\d+$/);
 const browser = await puppeteer.connect({browserURL:'http://127.0.0.1:9223'});
 const context = await browser.createBrowserContext(), page = await context.newPage();
 const errors = [], external = [], saved = [];
-let mode = 'ready', held = null, settingsOverride = null;
+let mode = 'ready', held = null, settingsOverride = null, monthMode = 'real', heldMonth = null;
 
 const at = (date, clock) => Date.parse(`${date}T${clock}:00+07:00`) / 1000;
 const shiftDay = (date, offset) => new Date(Date.parse(`${date}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
@@ -56,10 +56,23 @@ const variants = {
   hostile: date => ({...sample(date), shifts:sample(date).shifts.map(s => ({...s, shift_number:'<img src=x onerror=alert(1)>'}))}),
 };
 
+// Contoh sesuai kontrak GET production/month-total.
+const monthSample = changes => ({month:'2026-12', kg:12345.5, expected_shifts:40, reported_shifts:38, missing_shifts:2, ...changes});
+const months = {
+  full: monthSample(),
+  empty: monthSample({kg:null, expected_shifts:3, reported_shifts:0, missing_shifts:3}),
+  first: monthSample({kg:null, expected_shifts:0, reported_shifts:0, missing_shifts:0}),
+};
+
 const json = (request, body, status = 200) => request.respond({status, contentType:'application/json', body:JSON.stringify(body)});
 function intercept(request) {
   const url = new URL(request.url());
   if (url.origin !== base && url.protocol !== 'data:') { external.push(url.href); return request.abort(); }
+  if (url.pathname.endsWith('/api/production/month-total') && monthMode !== 'real') {
+    if (monthMode === 'fail') return json(request, {detail:'Total belum dapat dihitung.'}, 500);
+    if (monthMode === 'hold') { heldMonth = () => json(request, months.full); return; }
+    return json(request, months[monthMode]);
+  }
   if (url.pathname.endsWith('/api/production/ratings') && mode !== 'real') {
     const asked = url.searchParams.get('day');
     if (mode === 'fail') return json(request, {detail:'Nilai belum dapat dihitung.'}, 500);
@@ -104,20 +117,60 @@ async function showDay(date) {
 }
 // Dibandingkan dengan lebar viewport: pada emulasi ponsel innerWidth ikut melebar bila konten meluap.
 const noOverflow = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= page.viewport().width, 'page overflows horizontally');
-const smallText = () => page.$$eval('#shift-rating *:not(canvas)', all => all.filter(e => e.checkVisibility()
+const smallText = () => page.$$eval('#shift-rating *:not(canvas), #shift-rating-history-section *', all => all.filter(e => e.checkVisibility()
   && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 12)
   .map(e => e.tagName + ':' + e.textContent.trim()));
 const colors = selector => page.$eval(selector, e => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color]);
+
+const longDay = date => new Intl.DateTimeFormat('id-ID', {timeZone:'Asia/Jakarta', weekday:'long', day:'numeric', month:'long'}).format(new Date(`${date}T00:00:00+07:00`));
+// Angka dari production/report untuk TEST_DAY: 1.600 kg, 960 kWh, tarif Rp1.000.
+async function checkReportFigures() {
+  assert.equal(await text('#production-kg'), '1.600,000');
+  assert.equal(await text('#production-intensity'), '0,600');
+  assert.match(await text('#production-unit-cost'), /^Rp\s600$/);
+  assert.ok((await text('#production-count')).startsWith('2 shift dilaporkan · 0 belum diisi'));
+}
+const ratingParts = () => Promise.all(['#shift-rating-day-chip', '#production-target-note', '#production-stop', '#production-stop-note'].map(text));
+const sections = () => page.$$eval('#shift-rating-body, #shift-rating-history-section', all => all.map(e => e.hidden));
+
+async function setMonth(next) {
+  monthMode = next;
+  await page.$eval('#refresh', e => e.click()); await ready(); await settle();
+}
+const monthCard = () => Promise.all(['#production-month-title', '#production-month-kg', '#production-month-note'].map(text));
+
+async function checkMonthCard() {
+  // Backend asli dulu: tanggal contoh bisa jatuh di bulan sebelumnya, jadi dibandingkan dengan API.
+  const data = await page.evaluate(async () => (await fetch('/shelly/api/production/month-total')).json());
+  const name = new Intl.DateTimeFormat('id-ID', {timeZone:'UTC', month:'long', year:'numeric'}).format(new Date(`${data.month}-01T00:00:00Z`));
+  assert.equal(await text('#production-month-title'), `Total produksi ${name}`);
+  assert.equal(await text('#production-month-kg'), data.kg == null ? '—' : new Intl.NumberFormat('id-ID', {maximumFractionDigits:3}).format(data.kg));
+  if (data.expected_shifts) assert.ok((await text('#production-month-note')).includes(`${data.reported_shifts} dari ${data.expected_shifts} shift selesai sudah dilaporkan.`));
+  await setMonth('empty');
+  assert.deepEqual(await monthCard(), ['Total produksi Desember 2026', '—', 'Belum ada laporan produksi bulan ini. 0 dari 3 shift selesai sudah dilaporkan.']);
+  await setMonth('first');
+  assert.equal(await text('#production-month-note'), 'Belum ada laporan produksi bulan ini. Belum ada shift selesai bulan ini.');
+  await setMonth('full');
+  assert.deepEqual(await monthCard(), ['Total produksi Desember 2026', '12.345,5', '38 dari 40 shift selesai sudah dilaporkan.']);
+  // Gagal hanya mengenai kartu ini; laporan harian tetap utuh.
+  await setMonth('fail');
+  assert.equal(await text('#production-month-note'), 'Total bulan ini gagal dimuat: Total belum dapat dihitung. Angka yang tampil mungkin tidak terkini.');
+  assert.equal(await text('#production-month-kg'), '12.345,5');
+  assert.equal(await text('#production-error'), '');
+  assert.ok(!(await text('#global-error')).includes('Total belum dapat dihitung'));
+  await checkReportFigures();
+  await setMonth('real');
+}
 
 async function checkReady(width) {
   await noOverflow();
   assert.equal(await text('#shift-rating-error'), '');
   assert.equal(await text('#shift-rating-day-chip'), 'Jelek');
   assert.deepEqual(await colors('#shift-rating-day-chip .rating-chip'), ['rgb(243, 203, 168)', 'rgb(95, 42, 5)']);
-  const figures = await text('#shift-rating-figures');
-  for (const part of ['0,617', 'Di atas batas 0,600', '1.450', 'Shift 1: 525 · Shift 2: 925', '2 j 41 mnt', 'Shift 1: 2 j 19 mnt · Shift 2: 22 mnt']) {
-    assert.ok(figures.includes(part), `${part} missing from ${figures}`);
-  }
+  // Angka dari laporan, bukan dari ratings tiruan (1.450 kg, 0,617); chip, berhenti, catatan target dari ratings.
+  await checkReportFigures();
+  assert.deepEqual(await ratingParts(), ['Jelek', 'Di atas batas 0,600', '2 j 41 mnt', 'Shift 1: 2 j 19 mnt · Shift 2: 22 mnt']);
+  assert.deepEqual(await texts('.shift-rating-card dt'), ['Berhenti', 'Berhenti']);
   assert.deepEqual(await texts('.shift-rating-card .rating-chip'), ['Jelek', 'Normal']);
   assert.ok((await texts('.shift-rating-stops li')).includes('08.04–10.19 · 2 j 15 mnt'));
   assert.ok((await text('#shift-rating-shifts')).includes('42 mnt tanpa data meter'));
@@ -136,8 +189,28 @@ async function checkReady(width) {
   assert.equal(chart.hours[0], '07.00');
   assert.ok((await text('#shift-rating-chart-summary')).startsWith('3 kali berhenti di luar istirahat'));
   if (width < 768) assert.ok(await page.$eval('#shift-rating-history', e => e.scrollWidth > e.clientWidth && e.scrollLeft > 0), 'newest days not shown');
-  const order = await page.evaluate(() => ['production-filter', 'shift-rating', 'production-kg'].map(id => document.getElementById(id).getBoundingClientRect().top));
-  assert.ok(order[0] < order[1] && order[1] < order[2], 'panel position');
+  const order = await page.evaluate(() => ['production-month-card', 'production-filter', 'shift-rating-day', 'shift-rating-chart', 'shift-rating-shifts',
+    'production-table', 'shift-rating-history', 'operator-recap', 'production-calculation-help'].map(id => document.getElementById(id).getBoundingClientRect().top));
+  assert.ok(order.every((top, i) => i === 0 || order[i - 1] < top), 'panel position ' + order);
+  const columns = await page.$$eval('.production-day-figures > div', all => new Set(all.map(e => Math.round(e.getBoundingClientRect().left))).size);
+  assert.equal(columns, width < 768 ? 2 : 4);
+}
+
+// Angka ringkasan tidak boleh terpotong ke baris kedua, termasuk hasil belasan ton.
+async function checkFigureLines() {
+  for (const [width, columns] of [[320, 2], [820, 2], [1024, 4], [1210, 4], [1440, 4]]) {
+    await page.setViewport({width, height:1000}); await settle();
+    const lines = await page.$$eval('.production-day-figures strong', all => all.map(e => {
+      const shown = e.textContent;
+      if (e.id === 'production-kg') e.textContent = '12.500,000';
+      const count = e.getClientRects().length;
+      e.textContent = shown;
+      return count;
+    }));
+    assert.deepEqual(lines, [1, 1, 1, 1], `summary figure wraps at ${width}`);
+    assert.equal(await page.$$eval('.production-day-figures > div', all => new Set(all.map(e => Math.round(e.getBoundingClientRect().left))).size), columns, `columns at ${width}`);
+    await noOverflow();
+  }
 }
 
 // Backend asli: dua shift oleh satu operator, 1.600 kg dan 960 kWh.
@@ -177,6 +250,7 @@ try {
   await login('admin');
   await openReport(day);
   await checkReady(1440);
+  await checkMonthCard();
   await checkQuietRefresh();
   await page.evaluate(() => scrollTo(0, 0));
   await page.screenshot({path:'private/shift-rating-1440.png', fullPage:true});
@@ -184,10 +258,18 @@ try {
   mode = 'fail';
   await page.$eval('#refresh', e => e.click()); await ready(); await settle();
   assert.equal(await text('#shift-rating-error'), 'Nilai shift gagal dimuat: Nilai belum dapat dihitung. Nilai yang tampil mungkin tidak terkini.');
-  assert.equal(await page.$eval('#shift-rating-body', e => e.hidden), false);
+  assert.deepEqual(await sections(), [false, false]);
+  assert.equal(await text('#shift-rating-day-chip'), 'Jelek');
   await showDay(shiftDay(day, -1));
   assert.equal(await text('#shift-rating-error'), 'Nilai shift gagal dimuat: Nilai belum dapat dihitung.');
-  assert.equal(await page.$eval('#shift-rating-body', e => e.hidden), true, 'stale day must be hidden');
+  assert.deepEqual(await sections(), [true, true], 'stale day must be hidden');
+  assert.deepEqual(await ratingParts(), ['', '', '—', '']);
+  // Ratings gagal tidak boleh menghilangkan angka laporan maupun label tanggal.
+  await showDay(day);
+  await checkReportFigures();
+  assert.ok((await text('#shift-rating-day-label')).endsWith(longDay(day)));
+  assert.deepEqual(await ratingParts(), ['', '', '—', '']);
+  await showDay(shiftDay(day, -1));
   assert.equal(await text('#production-error'), '');
   assert.ok((await text('#production-report-title')).startsWith('Produksi per shift'));
   await noOverflow();
@@ -206,16 +288,17 @@ try {
   mode = 'running'; await page.$eval('#refresh', e => e.click()); await ready(); await settle();
   assert.deepEqual(await texts('.shift-rating-card > .shift-rating-state:not(.is-alert)'), ['Belum dilaporkan', 'Tidak ada berhenti tercatat.', 'Sedang berjalan']);
   mode = 'hostile'; await page.$eval('#refresh', e => e.click()); await ready(); await settle();
-  assert.equal(await page.$$eval('#shift-rating img', all => all.length), 0);
+  assert.equal(await page.$$eval('#shift-rating img, #shift-rating-history-section img', all => all.length), 0);
 
   // Jawaban lama untuk tanggal sebelumnya tidak boleh menimpa tanggal baru.
   mode = 'ready'; await showDay(shiftDay(day, -2));
   mode = 'hold'; await showDay(day);
   assert.equal(await text('#shift-rating-loading'), 'Memuat nilai shift…');
   await showDay(shiftDay(day, -3));
-  const label = await text('#shift-rating-day-label');
+  const head = await text('#shift-rating-history-head');
   await held(); await settle();
-  assert.equal(await text('#shift-rating-day-label'), label);
+  assert.equal(await text('#shift-rating-history-head'), head);
+  assert.ok((await text('#shift-rating-day-label')).endsWith(longDay(shiftDay(day, -3))));
 
   mode = 'ready';
   for (const width of [390, 1440]) {
@@ -229,6 +312,7 @@ try {
       await checkQuietRefresh();
     }
   }
+  await checkFigureLines();
 
   // Pengaturan: nilai dimuat ke kolom baru dan tersimpan dengan tipe yang benar.
   const current = await page.evaluate(async () => (await fetch('/shelly/api/settings')).json());
@@ -281,7 +365,15 @@ try {
   await page.evaluate(() => scrollTo(0, 0));
   await page.screenshot({path:'private/shift-rating-real-1440.png', fullPage:true});
 
+  // Total bulan yang masih dimuat saat logout tidak boleh mengisi kartu sesudahnya.
+  await setMonth('hold');
   await click('#logout'); await page.waitForSelector('#login-screen:not([hidden])');
+  monthMode = 'real';
+  await heldMonth(); await settle();
+  assert.deepEqual(await monthCard(), ['Total produksi bulan ini', '—', 'Menunggu data…']);
+  assert.deepEqual(await Promise.all(['#production-kg', '#production-count', '#production-intensity', '#production-unit-cost'].map(text)), ['—', 'Menunggu laporan', '—', '—']);
+  assert.deepEqual(await ratingParts(), ['', '', '—', '']);
+  assert.deepEqual(await sections(), [true, true]);
   assert.equal(await page.evaluate(() => !!Chart.getChart(document.getElementById('shift-rating-chart'))), false);
   assert.equal(await page.$eval('#shift-rating-body', e => e.hidden && !document.getElementById('shift-rating-shifts').textContent), true);
   assert.equal(await page.$eval('#operator-recap', e => !e.open && !document.getElementById('operator-recap-body').textContent), true);

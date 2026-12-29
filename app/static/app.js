@@ -163,7 +163,6 @@ function renderDashboard(d) {
     : !billing.configured ? 'Atur tarif untuk melihat estimasi.'
     : daily.today_cost == null ? 'Detail waktu tarif belum lengkap; biaya belum dapat dihitung.'
     : `${num(daily.today_seconds / 3600, 2)} jam tercakup · hari berjalan, bukan biaya 24 jam. Belum termasuk pajak.`;
-  renderDailyAverage(daily, 'daily', billing);
   $('month-value').textContent = num(totals?.month_kwh);
   $('month-note').textContent = totals ? `${num(totals.month_coverage, 1)}% waktu bulan berjalan tercakup` : 'Berdasarkan data tercatat';
   $('cost-value').textContent = money(totals?.month_cost);
@@ -187,7 +186,7 @@ function renderDashboard(d) {
   $('nav-alert-count').hidden = !d.active_alerts;
   document.querySelector('[data-page="alerts"]').setAttribute('aria-label', d.active_alerts ? `Notifikasi, ${d.active_alerts} alarm aktif` : 'Notifikasi');
   $('active-alert-number').textContent = d.active_alerts;
-  $('telegram-status').textContent = d.telegram_enabled ? 'Aktif' : 'Belum aktif';
+  $('telegram-status').hidden = d.telegram_enabled !== false;
   $('backup-date').textContent = d.backup_day || 'Menunggu backup pertama';
   const warnings = [];
   if (d.collector_error) warnings.push(d.collector_error);

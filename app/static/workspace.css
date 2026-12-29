@@ -90,7 +90,6 @@
 #page-production .production-worker-discovery { border-color: var(--line); }
 #page-production .production-worker-discovery > summary { background: #fff; }
 #page-production .production-disclosure { margin-top: 16px; }
-#page-production .metric-label, #page-production .metric-bottom { font-size: 12px; }
 #page-production .production-report-panel .panel-header p { font-size: 12px; max-width: 80ch; }
 #production-table .empty-state { padding: 44px 24px; line-height: 1.8; }
 #production-table .empty-state .button { margin-top: 16px; }

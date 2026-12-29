@@ -1,5 +1,6 @@
 'use strict';
-// Nilai per shift dan waktu berhenti di atas Laporan produksi; semua angka dari production/ratings.
+// Nilai per shift dan waktu berhenti di Laporan produksi; semua angka dari production/ratings.
+// Di ringkasan hari hanya chip, waktu berhenti, dan catatan target yang berasal dari sini.
 (() => {
   const RATING_NAMES = {excellent:'Excellent', normal:'Normal', poor:'Jelek'};
   const BAND_COLORS = {stop:'#f3cba8', break:'#dfe5e2'};
@@ -12,12 +13,12 @@
   const clock = ts => date(ts, {day:undefined, month:undefined});
   const range = span => `${clock(span.start)}–${clock(span.end)}`;
   const dayText = (day, options) => new Intl.DateTimeFormat('id-ID', {timeZone:'Asia/Jakarta', ...options}).format(new Date(`${day}T00:00:00+07:00`));
-  const amount = value => value == null ? '—' : new Intl.NumberFormat('id-ID', {maximumFractionDigits:1}).format(value);
   const isRated = rating => Object.hasOwn(RATING_NAMES, rating ?? '');
   const ratingClass = rating => `rating-${isRated(rating) ? rating : 'none'}`;
   const ratingName = rating => isRated(rating) ? RATING_NAMES[rating] : 'Belum dinilai';
   const chip = rating => `<span class="rating-chip ${ratingClass(rating)}">${ratingName(rating)}</span>`;
   const hasStarted = shift => shift.finished || shift.in_progress;
+  const dayHeading = day => `Nilai hari produksi ${dayText(day, {weekday:'long', day:'numeric', month:'long'})}`;
 
   function duration(minutes) {
     if (minutes == null) return '—';
@@ -40,17 +41,13 @@
   }
 
   const perShift = (shifts, value) => shifts.filter(hasStarted)
-    .map(shift => `Shift ${esc(shift.shift_number)}: ${value(shift)}`).join(' · ');
+    .map(shift => `Shift ${shift.shift_number}: ${value(shift)}`).join(' · ');
 
   // Hijau hanya bila sesuai target, cokelat bila melewati batas, selain itu netral.
   function energyTone({kwh_per_kg:value, criteria:{target, limit}}) {
     if (value == null || target == null || limit == null) return '';
     if (value > limit) return 'is-alert';
     return value <= target ? 'is-good' : '';
-  }
-
-  function figure(label, value, unit, note, tone) {
-    return `<div><dt>${label}</dt><dd><strong>${value}</strong>${unit ? ` <small>${unit}</small>` : ''}</dd><dd class="shift-rating-note ${tone}">${note}</dd></div>`;
   }
 
   // ready juga false bila meter pabrik belum dipilih, bukan hanya saat target kosong.
@@ -63,13 +60,11 @@
   function renderSummary(data) {
     $('shift-rating-setup').hidden = data.ready;
     $('shift-rating-setup').textContent = data.ready ? '' : setupNote(data);
-    $('shift-rating-day-label').textContent = `Nilai hari produksi ${dayText(data.day, {weekday:'long', day:'numeric', month:'long'})}`;
     setHtml('shift-rating-day-chip', chip(data.rating));
-    setHtml('shift-rating-figures', [
-      figure('Listrik per kg', num(data.kwh_per_kg, 3), 'kWh/kg', energyNote(data), energyTone(data)),
-      figure('Hasil produksi', amount(data.kg), 'kg', perShift(data.shifts, s => amount(s.kg)), 'is-good'),
-      figure('Berhenti di luar istirahat', duration(data.stop_minutes), '', perShift(data.shifts, s => duration(s.stop_minutes)), 'is-alert'),
-    ].join(''));
+    $('production-target-note').textContent = energyNote(data);
+    $('production-target-note').className = `shift-rating-note ${energyTone(data)}`;
+    $('production-stop').textContent = duration(data.stop_minutes);
+    $('production-stop-note').textContent = perShift(data.shifts, s => duration(s.stop_minutes));
   }
 
   function shiftState(shift) {
@@ -91,8 +86,7 @@
       ? `<p class="shift-rating-state is-alert">${Math.round(shift.unobserved_minutes)} mnt tanpa data meter</p>` : '';
     return `<section class="shift-rating-card"><header><div><h3>Shift ${esc(shift.shift_number)}</h3><p>${range(shift)}</p></div>${chip(shift.rating)}</header>`
       + (state ? `<p class="shift-rating-state">${state}</p>` : '')
-      + `<dl><div><dt>Hasil</dt><dd>${shift.kg == null ? '—' : amount(shift.kg) + ' kg'}</dd></div><div><dt>kWh/kg</dt><dd>${num(shift.kwh_per_kg, 3)}</dd></div>`
-      + `<div><dt>Berhenti</dt><dd>${hasStarted(shift) ? duration(shift.stop_minutes) : '—'}</dd></div></dl>${stopList(shift)}${unobserved}</section>`;
+      + `<dl><div><dt>Berhenti</dt><dd>${hasStarted(shift) ? duration(shift.stop_minutes) : '—'}</dd></div></dl>${stopList(shift)}${unobserved}</section>`;
   }
 
   function renderShifts(data) {
@@ -177,16 +171,31 @@
   function render(data) {
     const isNewDay = shownDay !== data.day;
     $('shift-rating-error').textContent = '';
-    $('shift-rating-body').hidden = false;
+    showRatings(true);
     renderSummary(data); renderShifts(data); renderHistory(data); renderChart(data);
     shownDay = data.day;
     // Tanggal terbaru ada di kanan; tampilkan itu dulu pada layar sempit.
     if (isNewDay) $('shift-rating-history').scrollLeft = $('shift-rating-history').scrollWidth;
   }
 
+  // Isi ratings dan panel 14 hari selalu tampil atau tersembunyi bersamaan.
+  function showRatings(isShown) {
+    $('shift-rating-body').hidden = !isShown;
+    $('shift-rating-history-section').hidden = !isShown;
+  }
+
+  // Angka laporan di ringkasan tetap; hanya bagian dari ratings yang dikosongkan.
+  function clearSummary() {
+    $('shift-rating-day-label').textContent = 'Nilai hari produksi';
+    setHtml('shift-rating-day-chip', '');
+    $('production-stop').textContent = '—';
+    ['production-target-note', 'production-stop-note'].forEach(id => { $(id).textContent = ''; });
+  }
+
   function clear() {
     shownDay = '';
-    $('shift-rating-body').hidden = true;
+    showRatings(false);
+    clearSummary();
     $('shift-rating-error').textContent = '';
     $('shift-rating-loading').textContent = '';
   }
@@ -199,6 +208,7 @@
   // isCurrent: penjaga basi yang sama dengan laporan, jadi jawaban lama tidak menimpa tanggal baru.
   async function load(day, isCurrent) {
     if (day !== requestedDay) { clear(); requestedDay = day; $('shift-rating-loading').textContent = 'Memuat nilai shift…'; }
+    $('shift-rating-day-label').textContent = dayHeading(day); // Tetap benar walau ratings gagal.
     try {
       const data = await api('production/ratings?' + new URLSearchParams({day}));
       if (isCurrent()) render(data);
@@ -212,11 +222,50 @@
   function reset() {
     if (chart) { chart.destroy(); chart = null; }
     bands = []; requestedDay = ''; written.clear(); clear();
-    ['shift-rating-day-chip', 'shift-rating-figures', 'shift-rating-shifts', 'shift-rating-breaks', 'shift-rating-counts',
+    ['shift-rating-shifts', 'shift-rating-breaks', 'shift-rating-counts',
       'shift-rating-history-head', 'shift-rating-history-body', 'shift-rating-chart-summary'].forEach(id => { $(id).textContent = ''; });
   }
 
   window.shiftRating = {load, reset};
+})();
+// Total kg bulan berjalan. Bulannya ditentukan server, terlepas dari tanggal laporan yang dipilih.
+(() => {
+  let ticket = 0, hasValue = false;
+  const amount = kg => kg == null ? '—' : new Intl.NumberFormat('id-ID', {maximumFractionDigits:3}).format(kg);
+
+  function noteFor({kg, expected_shifts:expected, reported_shifts:reported}) {
+    const shifts = expected ? `${reported} dari ${expected} shift selesai sudah dilaporkan.` : 'Belum ada shift selesai bulan ini.';
+    return kg == null ? `Belum ada laporan produksi bulan ini. ${shifts}` : shifts;
+  }
+
+  function show(title, kg, note) {
+    $('production-month-title').textContent = title;
+    $('production-month-kg').textContent = amount(kg);
+    $('production-month-note').textContent = note;
+  }
+
+  async function load() {
+    const request = ++ticket, user = state.user;
+    const isCurrent = () => request === ticket && state.user === user;
+    try {
+      const data = await api('production/month-total');
+      if (!isCurrent()) return;
+      show(`Total produksi ${monthName(data.month)}`, data.kg, noteFor(data));
+      hasValue = true;
+    } catch (error) {
+      if (!isCurrent()) return;
+      const stale = hasValue ? ' Angka yang tampil mungkin tidak terkini.' : '';
+      $('production-month-note').textContent = `Total bulan ini gagal dimuat: ${error.message}${stale}`;
+    }
+  }
+
+  function reset() {
+    ticket++;
+    hasValue = false;
+    show('Total produksi bulan ini', null, 'Menunggu data…');
+  }
+
+  window.monthTotal = {load, reset};
 })();
 // Rekap per grup: dihitung hanya saat panel dibuka atau rentang diganti, tidak ikut muat ulang 30 detik.
 (() => {
@@ -431,6 +480,7 @@
   async function refreshProduction() {
     if (!state.user || !$('production-day').value) return;
     const request = ++reportRequest, user = state.user;
+    window.monthTotal.load(); // Tidak ditunggu: kegagalannya hanya tampil di kartu bulan.
     try {
       const data = await api(endpoint());
       if (!isCurrentReport(request, user)) return;
@@ -452,8 +502,7 @@
       warning.hidden = !warning.textContent;
       if (!version && $('production-entry-day').value === data.day) setEntryPeriods(data);
       $('production-unit-cost').textContent = money(s.rp_per_kg);
-      $('production-intensity').textContent = num(s.kwh_per_kg, 4);
-      $('production-productivity').textContent = num(s.kg_per_kwh, 3);
+      $('production-intensity').textContent = num(s.kwh_per_kg, 3);
       replaceReportRows(rows.length ? rows.map(r => {
         const quality = r.energy_issue === 'mixed_meters' ? 'Meter berbeda · listrik tidak digabung' : r.in_progress ? 'Shift berjalan · hasil sementara' : !r.finished ? 'Shift belum dimulai' : !r.complete ? `Energi parsial (${num(r.covered_seconds/(r.end-r.start)*100,1)}%)` : r.estimated_seconds ? 'Alokasi estimasi' : 'Energi lengkap';
         const label = periodLabel(r);
@@ -546,6 +595,9 @@
       window.productionItems.reset();
       window.shiftRating.reset();
       window.operatorRecap.reset();
+      window.monthTotal.reset();
+      ['production-kg', 'production-intensity', 'production-unit-cost'].forEach(id => { $(id).textContent = '—'; });
+      $('production-count').textContent = 'Menunggu laporan';
       renderBotFailures(0); resetEntry(); $('production-table').textContent=''; $('production-historical-note').textContent=''; $('production-historical-help').hidden=true; $('production-historical-help').open=false; $('production-historical-warning').hidden=true; $('production-historical-warning').textContent='';
       resetWorkerForm(); resetReporterForm(); workerEditor.close(false); reporterEditor.close(false);
       workerTable.reset(); reporterTable.reset();

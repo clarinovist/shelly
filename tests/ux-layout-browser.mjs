@@ -550,8 +550,6 @@ async function assertAverageNoteDisclosure(page, prefix) {
 async function assertAverageNotes(page) {
   for (const width of [PHONE_WIDTH, 1440]) {
     await useViewport(page, width, 900, width < 768);
-    await openView(page, {page: 'overview'});
-    await assertAverageNoteDisclosure(page, 'daily');
     await openView(page, {page: 'history'});
     await assertAverageNoteDisclosure(page, 'history');
   }

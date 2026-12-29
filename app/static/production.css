@@ -157,46 +157,56 @@
   #production-history-table tbody td[data-label="Aksi"] { grid-column:2; grid-row:4; justify-self:end; }
 }
 
-/* Nilai per shift & waktu berhenti */
+/* Total bulan berjalan */
+#page-production .production-month { padding:20px 24px; margin-bottom:18px; background:#e2ede0; border-color:#d4e3d0; }
+.production-month h2 { font-size:13px; font-weight:600; letter-spacing:0; color:#43594c; }
+.production-month-value { margin:8px 0 0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.production-month-value strong { font-size:40px; font-weight:600; letter-spacing:-1.2px; }
+.production-month-value small { font-size:14px; color:#43594c; }
+#page-production .production-month .form-help { margin:6px 0 0; color:#43594c; }
+
+/* Ringkasan hari, nilai per shift & waktu berhenti */
 #shift-rating-loading:empty, #shift-rating-error:empty { display:none; }
 #shift-rating-body { display:grid; grid-template-columns:minmax(0,1fr); gap:18px; margin-bottom:24px; }
-#shift-rating .banner { margin:0; }
-#shift-rating .panel { min-width:0; padding:24px; }
-#shift-rating .panel-header { flex-wrap:wrap; align-items:center; gap:10px 18px; padding:0; }
-#shift-rating .form-help { margin:10px 0 0; }
-#shift-rating ul { list-style:none; margin:0; padding:0; }
-#shift-rating dl, #shift-rating dd { margin:0; }
-#shift-rating dt { color:var(--muted); font-size:12px; }
+#shift-rating-history-section { margin-top:18px; }
+#page-production .shift-rating-section .banner { margin:0; }
+#page-production .shift-rating-section .panel { min-width:0; padding:24px; }
+#page-production .shift-rating-section .panel-header { flex-wrap:wrap; align-items:center; gap:10px 18px; padding:0; }
+#page-production .shift-rating-section .form-help { margin:10px 0 0; }
+#page-production .shift-rating-section ul { list-style:none; margin:0; padding:0; }
+#page-production .shift-rating-section dl, #page-production .shift-rating-section dd { margin:0; }
+#page-production .shift-rating-section dt { color:var(--muted); font-size:12px; }
 .rating-chip { display:inline-block; padding:3px 10px; border-radius:6px; font-size:12px; font-weight:700; white-space:nowrap; }
 .rating-excellent { background:var(--teal); color:#fff; }
 .rating-normal { background:#e1ebe5; color:#203335; }
 .rating-poor { background:#f3cba8; color:#5f2a05; }
 .rating-none { background:#eff2ed; color:#52645c; }
-#shift-rating .shift-rating-summary { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2.4fr); gap:24px; align-items:start; }
+#page-production .shift-rating-section .shift-rating-summary { margin-bottom:18px; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2.4fr); gap:24px; align-items:start; }
 #shift-rating-day h2 { font-size:13px; font-weight:500; letter-spacing:0; color:var(--muted); }
 #shift-rating-day-chip { margin:10px 0 0; }
 #shift-rating-day-chip .rating-chip { font-size:30px; padding:8px 20px; border-radius:8px; }
-#shift-rating-figures { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; align-self:center; }
-#shift-rating-figures strong { font-size:26px; letter-spacing:-.8px; font-variant-numeric:tabular-nums; }
-#shift-rating-figures small { font-size:13px; color:var(--muted); }
+.production-day-figures { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:18px; align-self:center; }
+.production-day-figures > div { min-width:0; }
+.production-day-figures strong { font-size:26px; letter-spacing:-.8px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.production-day-figures small { font-size:13px; color:var(--muted); }
 .shift-rating-note { font-size:12px; font-weight:600; }
-#shift-rating .is-good { color:var(--teal); }
-#shift-rating .is-alert { color:#8a3c06; }
-#shift-rating .shift-rating-legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; }
+#page-production .shift-rating-section .is-good { color:var(--teal); }
+#page-production .shift-rating-section .is-alert { color:#8a3c06; }
+#page-production .shift-rating-section .shift-rating-legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; }
 .shift-rating-legend li { display:flex; align-items:center; gap:6px; }
 .shift-rating-legend i { width:14px; height:14px; border-radius:2px; }
 .shift-rating-legend .is-power { height:3px; background:var(--teal); }
 .shift-rating-legend .is-stop { background:#f3cba8; }
 .shift-rating-legend .is-break { background:#dfe5e2; }
-#shift-rating .chart-wrap { height:260px; margin:18px 0 0; }
+#page-production .shift-rating-section .chart-wrap { height:260px; margin:18px 0 0; }
 #shift-rating-shifts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:14px; margin-top:16px; }
 .shift-rating-card { min-width:0; padding:16px; border:1px solid var(--line); border-radius:10px; }
 .shift-rating-card header { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
 .shift-rating-card h3 { font-size:15px; }
 .shift-rating-card header p { font-size:12px; color:var(--muted); }
-#shift-rating .shift-rating-card dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:12px; }
+#page-production .shift-rating-section .shift-rating-card dl { margin-top:12px; }
 .shift-rating-card dd { font-size:15px; font-weight:600; font-variant-numeric:tabular-nums; }
-#shift-rating .shift-rating-stops { margin-top:12px; font-size:13px; font-variant-numeric:tabular-nums; }
+#page-production .shift-rating-section .shift-rating-stops { margin-top:12px; font-size:13px; font-variant-numeric:tabular-nums; }
 .shift-rating-stops li { padding:6px 0; border-top:1px solid var(--line); }
 .shift-rating-state { margin-top:10px; font-size:12px; font-weight:600; color:var(--muted); }
 #shift-rating-counts { display:flex; flex-wrap:wrap; gap:8px 16px; font-size:12px; }
@@ -208,13 +218,19 @@
 .shift-rating-cell { position:relative; display:flex; flex-direction:column; justify-content:center; align-items:center; min-width:62px; min-height:48px; padding:4px; border-radius:7px; font-size:12px; line-height:1.35; }
 .shift-rating-cell strong { font-size:13px; font-weight:700; }
 .shift-rating-cell.is-empty { border:1px dashed #c5cec8; color:var(--muted); }
+/* Empat angka butuh sekitar 150px per kolom: chip pindah ke atas lebih dulu, lalu menjadi dua kolom. */
+@media(max-width:1350px) {
+  #page-production .shift-rating-section .shift-rating-summary { grid-template-columns:minmax(0,1fr); gap:18px; }
+}
 @media(max-width:1000px) {
-  #shift-rating .shift-rating-summary { grid-template-columns:minmax(0,1fr); gap:18px; }
+  .production-day-figures { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 @media(max-width:767px) {
-  #shift-rating .panel { padding:18px; }
-  #shift-rating-figures { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  #shift-rating-figures > div:last-child { grid-column:1 / -1; }
+  #page-production .shift-rating-section .panel { padding:18px; }
+  .production-month-value strong { font-size:32px; }
+}
+@media(max-width:359px) {
+  .production-day-figures strong { font-size:21px; }
 }
 
 /* Rekap per grup */

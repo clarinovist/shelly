@@ -116,7 +116,6 @@
   .table-scroll { scroll-padding: 12px; }
   .footnote { font-size: 12px; }
   .section-actions p, .alert-summary p, .alert-copy small { font-size: 13px; }
-  .alert-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .alert-summary strong { font-size: 23px; overflow-wrap: anywhere; }
   .alert-copy p { font-size: 14px; overflow-wrap: anywhere; }
   .alert-row .alert-copy { flex-basis: 100%; }
@@ -184,7 +183,7 @@
   main { padding-left: 12px; padding-right: 12px; }
   .topbar { padding-left: 12px; padding-right: 12px; }
   .topbar-actions { display: none; }
-  .metrics-grid, .alert-summary { grid-template-columns: minmax(0, 1fr); }
+  .metrics-grid { grid-template-columns: minmax(0, 1fr); }
   .metric-label { min-height: 0; }
   .metric-value { font-size: 32px; }
   .metric-card { min-height: 0; }
