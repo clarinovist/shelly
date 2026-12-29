@@ -45,6 +45,7 @@ else:  # Direct execution: python scripts/release.py
     )
 
 REMOTE_HELPER = f"{REMOTE_ROOT}/scripts/release_remote.py"
+REMOTE_RSYNC = "--rsync-path=sudo -n rsync"
 
 
 def run(args, *, cwd=PROJECT_ROOT, capture=False, timeout=None, env=None, stdin=None):
@@ -57,8 +58,13 @@ def output(*args, cwd=PROJECT_ROOT):
     return run(args, cwd=cwd, capture=True)
 
 
+def as_root(command: str) -> str:
+    """The VPS login is unprivileged; elevate the whole compound command."""
+    return "sudo -n sh -c " + shlex.quote(command)
+
+
 def ssh(command: str, *, capture=False, timeout=30):
-    return run(("ssh", *SSH_OPTIONS, SSH_TARGET, command), capture=capture, timeout=timeout)
+    return run(("ssh", *SSH_OPTIONS, SSH_TARGET, as_root(command)), capture=capture, timeout=timeout)
 
 
 def sha_bytes(value: bytes) -> str:
@@ -257,7 +263,7 @@ printf '{"image":"%s","health":"%s","flags":"%s"}\n' "$image" "$health" "$flags"
 
 def export_base_image(destination: Path):
     with destination.open("wb") as target:
-        subprocess.run(("ssh", *SSH_OPTIONS, SSH_TARGET, "docker image save suryakita-shelly:local"),
+        subprocess.run(("ssh", *SSH_OPTIONS, SSH_TARGET, as_root("docker image save suryakita-shelly:local")),
                        cwd=PROJECT_ROOT, stdout=target, check=True, timeout=180)
 
 
@@ -335,11 +341,11 @@ def upload_release(stage: Path, release_id: str):
     remote = f"{REMOTE_ROOT}/releases/{release_id}"
     ssh(f"set -eu; umask 077; test ! -e {shlex.quote(remote)}; mkdir -p {shlex.quote(remote)}/candidate {shlex.quote(REMOTE_ROOT + '/scripts')}")
     transport = "ssh " + " ".join(shlex.quote(item) for item in SSH_OPTIONS)
-    run(("rsync", "-az", "--chmod=Fu=rw,Fgo=,Du=rwx,Dgo=", "-e", transport, str(stage) + "/", f"{SSH_TARGET}:{remote}/"), timeout=180)
+    run(("rsync", "-az", REMOTE_RSYNC, "--chmod=Fu=rw,Fgo=,Du=rwx,Dgo=", "-e", transport, str(stage) + "/", f"{SSH_TARGET}:{remote}/"), timeout=180)
     helper = str(PROJECT_ROOT / "scripts/release_remote.py")
-    run(("rsync", "-az", "--chmod=Fu=rwx,Fgo=,Du=rwx,Dgo=", "-e", transport, helper,
+    run(("rsync", "-az", REMOTE_RSYNC, "--chmod=Fu=rwx,Fgo=,Du=rwx,Dgo=", "-e", transport, helper,
          f"{SSH_TARGET}:{REMOTE_HELPER}"), timeout=60)
-    run(("rsync", "-az", "--chmod=Fu=rwx,Fgo=,Du=rwx,Dgo=", "-e", transport, helper,
+    run(("rsync", "-az", REMOTE_RSYNC, "--chmod=Fu=rwx,Fgo=,Du=rwx,Dgo=", "-e", transport, helper,
          f"{SSH_TARGET}:{remote}/release_remote.py"), timeout=60)
     ssh(f"docker load -i {shlex.quote(remote + '/candidate-image.tar')} >/dev/null", timeout=180)
 

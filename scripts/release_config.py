@@ -3,7 +3,7 @@
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-SSH_TARGET = "nugrohopramono"
+SSH_TARGET = "biznet-sekolahdesain"
 REMOTE_ROOT = "/opt/shelly"
 PUBLIC_BASE = "https://suryakita.biz.id"
 LOCAL_PYTHON = PROJECT_ROOT / ".venv/bin/python"

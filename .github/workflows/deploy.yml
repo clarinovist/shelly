@@ -73,7 +73,7 @@ jobs:
           install -d -m 700 ~/.ssh
           printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
           printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          printf 'Host nugrohopramono\n  HostName %s\n  User root\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' "$SSH_HOST" > ~/.ssh/config
+          printf 'Host biznet-sekolahdesain\n  HostName %s\n  User sekolahdesain\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' "$SSH_HOST" > ~/.ssh/config
           chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts ~/.ssh/config
       - name: Tentukan base rilis
         id: base

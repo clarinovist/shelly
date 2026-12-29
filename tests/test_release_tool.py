@@ -131,3 +131,21 @@ def test_overlay_keeps_base_config_and_replaces_only_selected_files(tmp_path):
         layer = archive.extractfile('blobs/sha256/' + new_manifest['layers'][-1]['digest'].split(':')[1]).read()
         with release.tarfile.open(fileobj=release.io.BytesIO(release.gzip.decompress(layer))) as overlay:
             assert overlay.getnames() == ['/app/app/__init__.py']
+
+
+def test_remote_commands_run_as_root_on_the_biznet_host(monkeypatch):
+    calls = []
+    monkeypatch.setattr(release, 'run', lambda args, **kwargs: calls.append(tuple(args)))
+    release.ssh("cd /opt/shelly && echo 'a b'")
+    assert calls[0][-2] == 'biznet-sekolahdesain'
+    # Remote login is unprivileged; the whole compound command must be elevated, not just its first word.
+    assert release.shlex.split(calls[0][-1]) == ['sudo', '-n', 'sh', '-c', "cd /opt/shelly && echo 'a b'"]
+
+
+def test_upload_writes_root_owned_release_directories_through_sudo(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(release, 'run', lambda args, **kwargs: calls.append(tuple(args)))
+    release.upload_release(tmp_path, 'release-1')
+    transfers = [args for args in calls if args[0] == 'rsync']
+    assert len(transfers) == 3
+    assert all('--rsync-path=sudo -n rsync' in args for args in transfers)

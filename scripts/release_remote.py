@@ -28,7 +28,7 @@ PROTECTED = (
     "telegram_owners", "owner_audit", "production_shift_entries", "production_entry_items",
     "production_entry_audit",
 )
-EXPECTED_HOST = "vmi2970526"
+EXPECTED_HOST = "SekolahDesain"
 os.umask(0o077)
 
 
