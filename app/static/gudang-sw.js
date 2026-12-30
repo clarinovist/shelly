@@ -1,6 +1,6 @@
 'use strict';
 // Service worker Aplikasi Gudang (scope /shelly/gudang/): hanya app shell. Data dan sesi (/shelly/api/) tidak pernah dicegat.
-const CACHE_VERSION = 'gudang-shell-v3';
+const CACHE_VERSION = 'gudang-shell-v4';
 const CACHE_PREFIX = 'gudang-shell-';
 const API_PREFIX = '/shelly/api/';
 const GATEWAY_STATUSES = [502, 503, 504]; // server sedang dimulai ulang
@@ -15,7 +15,6 @@ const SHELL_PATHS = [
   '/shelly/static/gudang-receive.js',
   '/shelly/static/gudang-adjust.js',
   '/shelly/static/gudang.js',
-  '/shelly/static/icon.svg',
   '/shelly/static/gudang-icon-192.png',
   '/shelly/static/gudang-icon-512.png',
   '/shelly/static/gudang-icon-maskable-512.png',

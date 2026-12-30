@@ -203,6 +203,19 @@ def test_manifest_icons_are_png_files_of_the_declared_size(client):
     assert struct.unpack('>II', apple[16:24]) == (180, 180)
 
 
+def test_gudang_icons_are_distinct_from_the_main_app(client):
+    def icon_urls(page_path, manifest_path):
+        links = re.findall(r'<link rel="(?:icon|apple-touch-icon)" href="([^"]+)"', client.get(page_path).text)
+        return set(links) | {icon['src'] for icon in client.get(manifest_path).json()['icons']}
+
+    gudang = icon_urls('/shelly/gudang/', '/shelly/gudang/manifest.webmanifest')
+    main = icon_urls('/shelly/', '/shelly/manifest.webmanifest')
+    assert len(gudang) == 4 and len(main) == 5  # favicon Gudang = ikon 192
+    assert not {client.get(url).content for url in gudang} & {client.get(url).content for url in main}
+    paths, _ = shell_paths()
+    assert {url.split('?')[0] for url in gudang} <= set(paths)
+
+
 def test_service_worker_precaches_only_served_shell_files_and_never_the_api(client):
     paths, worker = shell_paths()
     page = client.get('/shelly/gudang/').text

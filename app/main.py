@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import csv
 import io
 import json
@@ -28,16 +29,79 @@ from .production_workflow_api import router as workflow_router
 from .energy import TZ, period_totals
 
 STATIC = Path(__file__).parent / 'static'
-# Served inline: release tooling refuses new runtime files, so the main PWA reuses the Gudang icon PNGs.
+# Lightning icons for the main PWA, kept inline because release tooling refuses new runtime files.
+# The gudang-icon-*.png files in static/ belong to the Gudang PWA only.
+MAIN_ICONS = {name: base64.b64decode(data) for name, data in {
+    '192': (
+        'iVBORw0KGgoAAAANSUhEUgAAAMAAAADABAMAAACg8nE0AAAAMFBMVEUQLjAtSUVJZFpmf2+DmYSgtJm8z67Z6sMQLjAQLjAQLjAQLjAQLjAQLjAQLjAQLjAZbyZUAAAAEHRSTlP//////////wAgQGCAn7/fvrfCmAAAA6xJREFUeNrtnL1u'
+        'GkEQx0ec0MmYj1ego6W713Dn1zj5ZO0rBGInKelCSZEoLtPFJYoUhdKKoogyTRRK8qE4GI4LNmeYG+8PBclTWtb9xOz85/Z2Z0ae5Fjn1Zfv11LIrv98e9/Le5as/6n7YSIma3weaACvjY+fIz5tBXQ+yoPsd28zoDuSB1ptsAnQHcuDrT64'
+        'H+Dj+XcJtwAj8WK1+wDvxJP9ygecize7ygN0xv4A9V4O4I14tJ/rgKfi1d6uAS79Aqp3AWfi2YZ3AJe+AdXbAO8/IPsJKeDCP+BwFdAVwAYrgJcE4McKYEwA6v8A54LYVQa4YACHGWDCABpLAOShhY9uAH0KUEkBYwpQXwC6gtlgDnjGAb7O'
+        'AX0OUJkDRhygdgPoCGi9GeCMBAxngOckYDoD9ElAZQYYkYDaDGDLdG1tvhObjkttrZbFFkRlLWAotlwdqTO2mKI0OFXHqbywAFqJ9j8PxCSD4xO1EMSyKQ1crN6iikVnkTtSK00M78uSc9oolboFUHauqQdMLB5y+r2RARA4l6CAVjGAQQRO'
+        'H6WmNOFgwGyJ9VEqJhGwgPINgPbQKbzEBaJULCJw7gQEHDs2Suce0idr2xKTUToXQYFkbRMBKYOFhxJ4iUFAawGIWRGAgNRDXJRGMCAVARelqQi4ZL30UAIvMZasW0tAzIoAS9aZh6gojTJAkxUBJYNy9vyE9lACLzEUpS23yRKPIsi12KeH'
+        '8qzpcYkZD5U2/4C2RxHkmvz3HgpoD20Wwenei6C97yI4okXQfBRBi04Tm0Vw8iiCLSKIaRG0910ER/sugj1IE3nm4H184DNNbBEG46Fwdx8iMQ2APjZpD5Xczj7H4SMd7MglhJc4CyL8UAo74Kc9FMBLnAGwo9nQwef7IX06HsFny8tNAPZ8'
+        'cbu5oGjDAPCiMYQvQNKdJHjXG9E3pfRFpsDXgPxdckBf54e7uM5PaADpIbGliUkhQGERFKnOCSweKgIoW5a4UaAEK7RsqYvUeEWWNFEvUAYXWURQK1DIZxJBVV+KWDKliYq+mDIwbakP9OWgZVOamOoLWkNTnrvSl+RGpnflUF9UHJkS6UBf'
+        'Fm3yUENf2B2Yvrxr+tL0wPQKqeiL622A6S7aA/AGB7xFg28ywdtk8EYfvFWJb7bC28Xwhje+ZQ9vOsTbJvnGT7x1FW++5duH8QZovoUbb0Ln2+jxQQD8KAN8GAM/ToIfiMGP9MCHkvBjVfjBMPxomx0M5/E8XugvaBUaAb6LiwUAAAAASUVO'
+        'RK5CYII='
+    ),
+    '512': (
+        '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'
+    ),
+    'maskable-512': (
+        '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'
+    ),
+    'apple-180': (
+        'iVBORw0KGgoAAAANSUhEUgAAALQAAAC0BAMAAADP4xsBAAAAMFBMVEUQLjAtSUVJZFpmf2+DmYSgtJm8z67Z6sMQLjAQLjAQLjAQLjAQLjAQLjAQLjAQLjAZbyZUAAAAEHRSTlP//////////wAgQGCAn7/fvrfCmAAAAgdJREFUeNrtm9GK'
+        'wyAQRaUi/oYvS18D++Bv+LL4GyES5vc3m6ZpCxso6EnaMvcDLnLnKNGZGKNSqVSqoxUwZ8ct+htztgWz9j1mnROWh3SUdeSsRTCoZeTyKFgRZaCgFqGwzkIBMuVBWcfJOlBQU1i7yblweRSsiBB7/s86UVBD7M15MNZRMPZm55GCGmLvkseA'
+        'FRHB2gsGSMaslzyIIzUu1hTUCHuOs77m0WNFBI5Uf7XuKKgB6zUPwYoIHKnrogsFNXCkrnk0x/pWxOaAeM4636wDlodgRWzOnmDW7s66x/JofKTeF7Exe56zzkKx95DHiBVxU10t1NuqhnpT5cXysM84j/VQb6mvh3r/PMAiJg7qoFDXb3LP'
+        '5fG5UPcc1N07Qp04qINCXb/JnyrioFDXb3LL5XE01OnFoP76+V8N8tjQqcHn+v53D1e/yQ+45kXush65yzqXh+XysNiiHwDh3s1avxPFPZ7kmr/ZUpscff203EOzx16DzZl6V71jr33Th+txGK7HYbk8LJeHxxozYOdutQZau1wn02DtRrIf'
+        '7bg8wNZ/xJroizUywMHlceIWbbHRkIU9ZHbIY3lcAEmcdTAUe+BEXMdZI84zIANnzc15UtO6mRupFXKkFpxepsbbPTcofsbyIAfnMzbdbrARdPIfhff8HSRieYB/3hhu0SqVSqU6Xr9YUaDU+MxvFwAAAABJRU5ErkJggg=='
+    ),
+}.items()}
 MAIN_MANIFEST = {
     'id': '/shelly/', 'name': 'Shelly — Suryakita Energy Monitor', 'short_name': 'Shelly',
     'description': 'Monitor energi, produksi, dan stok Suryakita.',
     'start_url': '/shelly/', 'scope': '/shelly/', 'display': 'standalone', 'orientation': 'any',
     'lang': 'id', 'dir': 'ltr', 'theme_color': '#102e30', 'background_color': '#f3f6f2',
     'icons': [
-        {'src': '/shelly/static/gudang-icon-192.png', 'sizes': '192x192', 'type': 'image/png', 'purpose': 'any'},
-        {'src': '/shelly/static/gudang-icon-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any'},
-        {'src': '/shelly/static/gudang-icon-maskable-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'maskable'},
+        {'src': '/shelly/icons/192.png', 'sizes': '192x192', 'type': 'image/png', 'purpose': 'any'},
+        {'src': '/shelly/icons/512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'any'},
+        {'src': '/shelly/icons/maskable-512.png', 'sizes': '512x512', 'type': 'image/png', 'purpose': 'maskable'},
     ],
 }
 CLOCK_PATTERN = r'^(?:[01]\d|2[0-3]):[0-5]\d$'
@@ -697,6 +761,13 @@ def index():
 @app.get('/shelly/manifest.webmanifest')
 def main_manifest():
     return JSONResponse(MAIN_MANIFEST, media_type='application/manifest+json')
+
+
+@app.get('/shelly/icons/{name}.png')
+def main_icon(name: str):
+    if name not in MAIN_ICONS:
+        raise HTTPException(404, 'Ikon tidak ditemukan.')
+    return Response(MAIN_ICONS[name], media_type='image/png', headers={'Cache-Control': 'public, max-age=86400'})
 
 
 @app.get('/shelly/kiosk')
